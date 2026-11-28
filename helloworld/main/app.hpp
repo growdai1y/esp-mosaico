@@ -1,0 +1,21 @@
+#pragma once
+
+#include "screen.hpp"
+#include "text.hpp"
+#include "water.hpp"
+
+// 앱에 무엇을 보여 줄지 적는 곳입니다.
+class App {
+public:
+    void run(Display& display) const;
+
+private:
+    Screen black_screen{Colors::Black};
+    Water water{Colors::Blue};
+
+    Text message{
+        "Hello 승재!!",
+        Colors::White,
+        Font{Fonts::NotoSansKR, FontSize{24}}
+    };
+};
