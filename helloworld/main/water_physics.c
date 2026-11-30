@@ -76,15 +76,24 @@ void water_physics_init(WaterPhysics *s)
     memset(s,0,sizeof(*s));s->count=WATER_PARTICLES_DEFAULT;s->energy=WATER_WAVE_DEFAULT;s->damping=WATER_VISCOSITY_DEFAULT;
     s->inverse_radius=sqrtf(s->count/2048.0f)/RADIUS;
     s->resize_seed=1;
+    /* Start with a shallow pool. Higher rows narrow toward its rim. */
+    const int columns=75;
+    const int rows=(s->count+columns-1)/columns;
     for(int i=0;i<s->count;++i){
         WaterParticle *p=&s->particles[i];
-        p->x=15+(i%50)*(448.0f/49)+((i/50)%2)*0.25f;
-        p->y=257+(i/50)*(217.0f/23);
+        const int row=i/columns,col=i%columns;
+        const int row_count=row==rows-1?s->count-row*columns:columns;
+        const float across=(col+0.5f)/row_count*2-1;
+        const float depth=(float)row/(rows-1);
+        const float half_span=211+23*depth;
+        const uint32_t jitter=1664525u*(uint32_t)i+1013904223u;
+        p->x=240+across*half_span+((jitter>>16)&7)*0.18f-0.63f;
+        p->y=339+134*depth+14*across*across*(1-depth)+((jitter>>24)&7)*0.12f-0.42f;
         p->density=REST_DENSITY;
     }
     const float widths[WATER_BODIES]=WATER_BODY_WIDTHS;
     const float initial_x[WATER_BODIES]={240,116,364};
-    const float initial_y[WATER_BODIES]={229,275,275};
+    const float initial_y[WATER_BODIES]={121,177,177};
     for(int i=0;i<WATER_BODIES;++i){
         WaterBody *b=&s->bodies[i];b->half_width=widths[i]/2;b->half_height=WATER_BODY_HEIGHT/2;
         b->x=initial_x[i];b->y=initial_y[i];b->vx=i==0?0:i==1?-12:18;

@@ -29,4 +29,6 @@ bool water_settings_tap(WaterSettings *s,int x,int y);
 void water_settings_render(const WaterSettings *s,uint16_t *frame);
 bool water_settings_gear_hit(int x,int y);
 void water_settings_gear(uint16_t *frame);
+bool water_reset_hit(int x,int y);
+void water_reset_icon(uint16_t *frame);
 void water_text_rasterize(const char *text,WaterText *out);

@@ -28,6 +28,23 @@ static struct {float x,y,density;} view[WATER_PARTICLES];
 static WaterSettings settings;
 static WaterText messages[WATER_BODIES];
 static bool pointer_pressed;
+enum { RESET_DURATION_MS=650 };
+static struct {
+    bool active;
+    uint64_t start_ms;
+    float time;
+    struct {float x,y;} particles[WATER_PARTICLES];
+    WaterBody bodies[WATER_BODIES];
+} reset_transition;
+
+static uint64_t animation_clock_ms(void)
+{
+#ifdef ESP_PLATFORM
+    return (uint64_t)esp_timer_get_time()/1000;
+#else
+    return gsp_sim_bridge_time_ms();
+#endif
+}
 #ifdef ESP_PLATFORM
 static SemaphoreHandle_t physics_mutex;
 static TaskHandle_t worker;
@@ -39,7 +56,7 @@ static void physics_worker(void *ctx)
     unsigned frames=0;int64_t total=0,peak=0;
     for(;;){
         const int64_t begin=esp_timer_get_time();lock();
-        if(!settings.open)water_physics_step(&physics,1.0f/60,(float)settings.wave);
+        if(!settings.open&&!reset_transition.active)water_physics_step(&physics,1.0f/60,(float)settings.wave);
         const int count=physics.count;unlock();
         const int64_t cost=esp_timer_get_time()-begin;total+=cost;if(cost>peak)peak=cost;
         if(++frames==300){
@@ -56,9 +73,42 @@ static uint64_t last_tick_ms;
 static void lock(void){}
 static void unlock(void){}
 #endif
+/* The caller holds the physics mutex once the worker has started. */
+static void reset_animation(void)
+{
+    water_physics_init(&physics);
+    physics.energy=(float)settings.wave;
+    physics.damping=settings.viscosity;
+    water_physics_set_particle_count(&physics,settings.particles);
+    for(int i=0;i<WATER_BODIES;++i)
+        water_physics_set_text_width(&physics,i,messages[i].width+6);
+#ifndef ESP_PLATFORM
+    last_tick_ms=0;
+#endif
+}
+static void begin_reset_transition(void)
+{
+    reset_transition.start_ms=animation_clock_ms();
+    reset_transition.time=physics.time;
+    memcpy(reset_transition.bodies,physics.bodies,sizeof reset_transition.bodies);
+    for(int i=0;i<physics.count;++i){
+        reset_transition.particles[i].x=physics.particles[i].x;
+        reset_transition.particles[i].y=physics.particles[i].y;
+    }
+    reset_animation();
+    reset_transition.active=true;
+}
+
+static float interpolate(float from,float to,float t){return from+(to-from)*t;}
+
 static void on_pointer(esp_gsp_handle_t ui,int32_t x,int32_t y,bool pressed,void *ctx)
 {
     (void)ui;(void)ctx;lock();
+    if(reset_transition.active){
+        pointer_pressed=pressed;
+        unlock();
+        return;
+    }
     if(settings.open||(!pointer_pressed&&pressed&&water_settings_gear_hit((int)x,(int)y))){
         if(pressed&&!pointer_pressed&&water_settings_tap(&settings,(int)x,(int)y)){
             physics.damping=settings.viscosity;
@@ -69,6 +119,12 @@ static void on_pointer(esp_gsp_handle_t ui,int32_t x,int32_t y,bool pressed,void
             }
         }
         pointer_pressed=pressed;
+        unlock();
+        return;
+    }
+    if(pressed&&!pointer_pressed&&water_reset_hit((int)x,(int)y)){
+        begin_reset_transition();
+        pointer_pressed=true;
         unlock();
         return;
     }
@@ -157,8 +213,8 @@ static void draw(const esp_gsp_canvas_surface_t *surface,void *ctx)
 static void tick(esp_gsp_handle_t ui,void *ctx)
 {
     (void)ctx;lock();
+    const uint64_t now=animation_clock_ms();
 #ifndef ESP_PLATFORM
-    const uint64_t now=gsp_sim_bridge_time_ms();
     const float elapsed=last_tick_ms?fminf(0.05f,(now-last_tick_ms)/1000.0f):0;
     last_tick_ms=now;
 #endif
@@ -173,16 +229,40 @@ static void tick(esp_gsp_handle_t ui,void *ctx)
         unlock();
         return;
     }
+    const bool returning=reset_transition.active;
+    float t=1;
+    if(returning){
+        t=fminf(1,(now-reset_transition.start_ms)/(float)RESET_DURATION_MS);
+        t=t*t*(3-2*t);
+    }
 #ifndef ESP_PLATFORM
-    water_physics_step(&physics,elapsed,(float)settings.wave);
+    if(!returning)water_physics_step(&physics,elapsed,(float)settings.wave);
 #endif
     WaterBody bodies[WATER_BODIES];
     memcpy(bodies,physics.bodies,sizeof(bodies));
     const int count=physics.count;
-    const float time=physics.time;
-    for(int i=0;i<count;++i){view[i].x=physics.particles[i].x;view[i].y=physics.particles[i].y;view[i].density=physics.particles[i].density;}
+    const float time=returning?interpolate(reset_transition.time,physics.time,t):physics.time;
+    for(int i=0;i<count;++i){
+        view[i].x=physics.particles[i].x;
+        view[i].y=physics.particles[i].y;
+        view[i].density=physics.particles[i].density;
+        if(returning){
+            view[i].x=interpolate(reset_transition.particles[i].x,view[i].x,t);
+            view[i].y=interpolate(reset_transition.particles[i].y,view[i].y,t);
+        }
+    }
+    if(returning){
+        /* These are render poses. No body or particle collisions run during the return. */
+        for(int i=0;i<WATER_BODIES;++i){
+            bodies[i].x=interpolate(reset_transition.bodies[i].x,bodies[i].x,t);
+            bodies[i].y=interpolate(reset_transition.bodies[i].y,bodies[i].y,t);
+            bodies[i].angle=interpolate(reset_transition.bodies[i].angle,bodies[i].angle,t);
+        }
+        if(t>=1)reset_transition.active=false;
+    }
     unlock();render(time,count);
     for(int i=0;i<WATER_BODIES;++i)draw_text(i,&bodies[i]);
+    water_reset_icon(frame);
     water_settings_gear(frame);
     (void)esp_gsp_canvas_invalidate(ui,GSP_HELLO_BIND_WATER_SURFACE);
 }
@@ -196,13 +276,11 @@ esp_gsp_err_t water_ui_init(esp_gsp_handle_t ui)
 #endif
     if(!frame)return ESP_GSP_ERR_NO_MEM;
     if(!water_settings_init(&settings)){free(frame);frame=NULL;return ESP_GSP_FAIL;}
-    water_physics_init(&physics);
-    physics.damping=settings.viscosity;
     pointer_pressed=false;
-    for(int i=0;i<WATER_BODIES;++i){
+    reset_transition.active=false;
+    for(int i=0;i<WATER_BODIES;++i)
         water_text_rasterize(settings.messages[i],&messages[i]);
-        water_physics_set_text_width(&physics,i,messages[i].width+6);
-    }
+    reset_animation();
     esp_gsp_err_t rc=esp_gsp_set_pointer_observer(ui,on_pointer,NULL);if(rc!=ESP_GSP_OK)return rc;
     tick(ui,NULL);
     rc=esp_gsp_canvas_set_draw_cb(ui,GSP_HELLO_BIND_WATER_SURFACE,draw,NULL);if(rc!=ESP_GSP_OK)return rc;
