@@ -1,5 +1,5 @@
 idf_component_register(
-    SRCS "app_main.c" "board_display.c" "water_ui.c" "water_physics.c"
+    SRCS "app_main.c" "board_display.c" "water_ui.c" "water_settings.c" "water_physics.c"
     INCLUDE_DIRS "."
     PRIV_REQUIRES esp-mosaico-bsp esp-gsp esp_lcd esp_display_present log esp_timer
 )
@@ -7,6 +7,8 @@ target_compile_options(${COMPONENT_LIB} PRIVATE -O3)
 
 include("${CMAKE_CURRENT_LIST_DIR}/../tools/generate_scene.cmake")
 generate_scene("${CMAKE_BINARY_DIR}/generated-ui")
+target_include_directories(${COMPONENT_LIB} PRIVATE "${CMAKE_BINARY_DIR}/generated-ui")
+target_add_binary_data(${COMPONENT_LIB} "${CMAKE_BINARY_DIR}/generated-ui/water_glyphs.bin" BINARY)
 gsp_add_bundle(${COMPONENT_LIB} SCENES "${CMAKE_BINARY_DIR}/generated-ui/main.json" PIXEL_FORMAT rgb565)
 
 # 공식 Mosaico 도구가 Windows 공백 경로의 GSP 의존성 파일을 보정합니다.

@@ -13,9 +13,7 @@ private:
     Screen black_screen{Colors::Black};
     Water water{Colors::Blue};
 
-    Text message{
-        "Hello 승재!!",
-        Colors::White,
-        Font{Fonts::NotoSansKR, FontSize{24}}
-    };
+    Text greeting{"Hello Leo!!", Colors::White, Font{Fonts::NotoSansKR, FontSize{24}}};
+    Text happiness{"오늘도 행복한 하루!", Colors::White, Font{Fonts::NotoSansKR, FontSize{24}}};
+    Text confidence{"잘 할 수 있어!", Colors::White, Font{Fonts::NotoSansKR, FontSize{24}}};
 };

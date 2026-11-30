@@ -14,9 +14,15 @@ else()
 endif()
 add_subdirectory("${ESP_GSP_COMPONENT_DIR}/tools/sim_bridge" sim_bridge)
 gsp_add_backend(water_backend
-    SOURCES ../main/water_ui.c ../main/water_physics.c platform_pc.c
-    INCLUDE_DIRECTORIES ../main
+    SOURCES ../main/water_ui.c ../main/water_settings.c ../main/water_physics.c platform_pc.c
+    INCLUDE_DIRECTORIES ../main "${CMAKE_CURRENT_LIST_DIR}/../build-preview/generated-ui"
     SCENES ../build-preview/generated-ui/main.json)
 if(NOT MSVC)
     target_link_libraries(water_backend PRIVATE m)
+endif()
+
+target_compile_definitions(water_backend PRIVATE WATER_GLYPH_PATH="${CMAKE_CURRENT_LIST_DIR}/../build-preview/generated-ui/water_glyphs.bin")
+
+if(MSVC)
+    target_compile_options(water_backend PRIVATE /utf-8)
 endif()

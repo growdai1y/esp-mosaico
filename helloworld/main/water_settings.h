@@ -1,0 +1,32 @@
+#pragma once
+#include <stdbool.h>
+#include <stdint.h>
+#include "water_physics.h"
+
+#define WATER_MESSAGE_BYTES 64
+#define WATER_TEXT_WIDTH 296
+#define WATER_TEXT_HEIGHT 28
+
+typedef struct {
+    int width;
+    uint8_t alpha[WATER_TEXT_WIDTH*WATER_TEXT_HEIGHT];
+} WaterText;
+
+typedef struct {
+    bool open, dirty;
+    int field, keyboard, initial, vowel, final;
+    int particles;
+    int32_t wave;
+    float viscosity;
+    char messages[WATER_BODIES][WATER_MESSAGE_BYTES];
+    char input[WATER_MESSAGE_BYTES];
+    const char *error;
+} WaterSettings;
+
+bool water_settings_init(WaterSettings *s);
+void water_settings_close_font(void);
+bool water_settings_tap(WaterSettings *s,int x,int y);
+void water_settings_render(const WaterSettings *s,uint16_t *frame);
+bool water_settings_gear_hit(int x,int y);
+void water_settings_gear(uint16_t *frame);
+void water_text_rasterize(const char *text,WaterText *out);

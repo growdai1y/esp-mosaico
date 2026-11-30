@@ -1,7 +1,7 @@
 function(generate_scene output_dir)
     get_filename_component(root "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/.." ABSOLUTE)
     set(generator_build "${CMAKE_BINARY_DIR}/scene-codegen")
-    file(GLOB inputs CONFIGURE_DEPENDS "${root}/main/app.*" "${root}/components/*.hpp" "${root}/tools/scene_codegen/*" "${root}/tools/render_water.py")
+    file(GLOB inputs CONFIGURE_DEPENDS "${root}/main/app.*" "${root}/main/water_physics.h" "${root}/components/*.hpp" "${root}/tools/scene_codegen/*" "${root}/tools/render_water.py")
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${inputs})
     execute_process(COMMAND "${CMAKE_COMMAND}" -S "${root}/tools/scene_codegen" -B "${generator_build}"
         RESULT_VARIABLE result OUTPUT_QUIET)

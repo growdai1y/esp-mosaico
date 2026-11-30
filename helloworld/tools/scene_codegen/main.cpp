@@ -12,6 +12,7 @@ namespace {
 std::ostringstream scene;
 std::ostringstream water_config;
 std::uint32_t background = 0;
+int water_count = 0;
 
 std::string quote(const char* text)
 {
@@ -54,12 +55,13 @@ void Display::draw(const Text& text, Alignment alignment)
 void Display::draw(const Water& water, const Text& text)
 {
     if (text.font.family != Fonts::NotoSansKR || text.font.size.pixels <= 0) std::abort();
+    if(water_count++)water_config << ",";
     water_config << "{\"text\":" << quote(text.text)
                  << ",\"font_size\":" << text.font.size.pixels
                  << ",\"text_color\":" << color(text.color)
                  << ",\"water_color\":" << color(water.color)
                  << ",\"background\":" << color(Color{background}) << "}";
-    scene << "{\"type\":\"image\",\"name\":\"floating_message\","
+    if(water_count==1)scene << "{\"type\":\"image\",\"name\":\"floating_message\","
           << "\"x\":0,\"y\":0,\"w\":480,\"h\":480,"
           << "\"image\":\"water.gif\",\"animation_codec\":\"lossless\",\"max_fps\":25}]}";
 }
@@ -74,7 +76,7 @@ int main(int argc, char** argv)
     file << scene.str();
     if (!water_config.str().empty()) {
         std::ofstream config(std::filesystem::path(argv[1]).parent_path() / "water.json", std::ios::binary);
-        config << water_config.str();
+        config << "{\"messages\":[" << water_config.str() << "]}";
         if (!config) return 1;
     }
     return file ? 0 : 1;
