@@ -76,6 +76,7 @@ void water_physics_init(WaterPhysics *s)
     memset(s,0,sizeof(*s));s->count=WATER_PARTICLES_DEFAULT;s->energy=WATER_WAVE_DEFAULT;s->damping=WATER_VISCOSITY_DEFAULT;
     s->inverse_radius=sqrtf(s->count/2048.0f)/RADIUS;
     s->resize_seed=1;
+    s->pressure_scale=1;
     /* Start with a shallow pool. Higher rows narrow toward its rim. */
     const int columns=75;
     const int rows=(s->count+columns-1)/columns;
@@ -282,7 +283,7 @@ static void particle_step(WaterPhysics *s,float dt)
                 const float dx=other->x-p->x,dy=other->y-p->y,d2=dx*dx+dy*dy;
                 if(d2>=radius_squared||d2<0.0001f)continue;
                 const float distance=sqrtf(d2),q=1-distance*inverse_radius;
-                const float move=clamp(0.25f*dt*dt*((p->pressure+other->pressure)*q+(p->near_pressure+other->near_pressure)*q*q),-0.22f,1.5f);
+                const float move=s->pressure_scale*clamp(0.25f*dt*dt*((p->pressure+other->pressure)*q+(p->near_pressure+other->near_pressure)*q*q),-0.22f,1.5f);
                 const float scale=move/distance;
                 const float mx=scale*dx,my=scale*dy;
                 p->x-=mx;p->y-=my;other->x+=mx;other->y+=my;
@@ -353,6 +354,7 @@ void water_physics_step(WaterPhysics *s,float seconds,float strength)
         s->energy+=(strength-s->energy)*fminf(1,dt*3);
         s->amplitude=90*sqrtf(s->energy);
         s->phase+=dt;s->time+=dt;
+        s->pressure_scale=fminf(1,s->pressure_scale+dt*0.8f);
         particle_step(s,dt);
         for(int i=0;i<WATER_BODIES;++i)body_step(s,i,dt);
         resolve_bodies(s);seconds-=dt;

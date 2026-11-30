@@ -3,6 +3,8 @@
 #include <stdint.h>
 #include "water_physics.h"
 
+enum { WATER_RESET_X=28, WATER_GEAR_X=451, WATER_ACTION_Y=449 };
+
 #define WATER_MESSAGE_BYTES 64
 #define WATER_TEXT_WIDTH 296
 #define WATER_TEXT_HEIGHT 28

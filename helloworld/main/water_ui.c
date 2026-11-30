@@ -28,12 +28,12 @@ static struct {float x,y,density;} view[WATER_PARTICLES];
 static WaterSettings settings;
 static WaterText messages[WATER_BODIES];
 static bool pointer_pressed;
-enum { RESET_DURATION_MS=650 };
+enum { RESET_TEXT_MS=650, RESET_RELEASE_MS=420 };
 static struct {
-    bool active;
-    uint64_t start_ms;
+    bool active,releasing;
+    uint64_t start_ms,last_ms,release_ms;
     float time;
-    struct {float x,y;} particles[WATER_PARTICLES];
+    struct {float x,y,vx,vy,corner_x,corner_y;} particles[WATER_PARTICLES];
     WaterBody bodies[WATER_BODIES];
 } reset_transition;
 
@@ -88,23 +88,100 @@ static void reset_animation(void)
 }
 static void begin_reset_transition(void)
 {
-    reset_transition.start_ms=animation_clock_ms();
+    reset_transition.start_ms=reset_transition.last_ms=animation_clock_ms();
+    reset_transition.releasing=false;
     reset_transition.time=physics.time;
     memcpy(reset_transition.bodies,physics.bodies,sizeof reset_transition.bodies);
     for(int i=0;i<physics.count;++i){
         reset_transition.particles[i].x=physics.particles[i].x;
         reset_transition.particles[i].y=physics.particles[i].y;
+        reset_transition.particles[i].vx=physics.particles[i].vx;
+        reset_transition.particles[i].vy=physics.particles[i].vy;
     }
     reset_animation();
+    for(int i=0;i<physics.count;++i){
+        /* Each particle is drawn to its nearest lower corner. */
+        const bool left=reset_transition.particles[i].x<WIDTH/2;
+        const float center_x=left?WATER_RESET_X+16:WATER_GEAR_X-16;
+        const uint32_t pattern=2654435761u*(uint32_t)(i+1);
+        const float angle=(pattern>>16)*(6.2831853f/65536);
+        const float radius=sqrtf((pattern&65535)/65535.0f);
+        const float dx=cosf(angle)*radius,dy=sinf(angle)*radius;
+        reset_transition.particles[i].corner_x=center_x+dx*24;
+        reset_transition.particles[i].corner_y=WATER_ACTION_Y-11+dy*25;
+    }
     reset_transition.active=true;
 }
 
 static float interpolate(float from,float to,float t){return from+(to-from)*t;}
+static float ease_reset(float t)
+{
+    t=fmaxf(0,fminf(1,t));
+    return t*t*(3-2*t);
+}
+
+static void move_reset_particles(uint64_t now)
+{
+    float remaining=fminf(0.05f,(now-reset_transition.last_ms)/1000.0f);
+    reset_transition.last_ms=now;
+    while(remaining>0.00001f){
+        const float dt=fminf(remaining,1.0f/120);
+        remaining-=dt;
+        for(int i=0;i<physics.count;++i){
+            float vx=reset_transition.particles[i].vx;
+            float vy=reset_transition.particles[i].vy;
+            if(reset_transition.releasing){
+                vy+=710*dt;
+            }else{
+                const float dx=reset_transition.particles[i].corner_x-reset_transition.particles[i].x;
+                const float dy=reset_transition.particles[i].corner_y-reset_transition.particles[i].y;
+                const float d2=dx*dx+dy*dy;
+                /* Near particles respond first. Distant ones pick up speed as they approach. */
+                const float falloff=0.40f+0.60f*10000/(d2+10000);
+                const float force=3800*falloff/sqrtf(d2+34*34);
+                const float drag=1/(1+dt*(d2<70*70?11:2));
+                vx=(vx+dx*force*dt)*drag;
+                vy=(vy+dy*force*dt)*drag;
+            }
+            const float speed2=vx*vx+vy*vy;
+            if(speed2>1050*1050){
+                const float scale=1050/sqrtf(speed2);
+                vx*=scale;vy*=scale;
+            }
+            const float x=reset_transition.particles[i].x+vx*dt;
+            const float y=reset_transition.particles[i].y+vy*dt;
+            reset_transition.particles[i].x=fmaxf(4,fminf(476,x));
+            reset_transition.particles[i].y=fmaxf(4,fminf(474,y));
+            const float bounce=reset_transition.releasing?-0.35f:0;
+            reset_transition.particles[i].vx=x==reset_transition.particles[i].x?vx:bounce*vx;
+            reset_transition.particles[i].vy=y==reset_transition.particles[i].y?vy:bounce*vy;
+        }
+    }
+}
+
+static void release_reset_particles(uint64_t now)
+{
+    move_reset_particles(now);
+    reset_transition.releasing=true;
+    reset_transition.release_ms=now;
+    for(int i=0;i<physics.count;++i){
+        const float dx=reset_transition.particles[i].corner_x-reset_transition.particles[i].x;
+        const float dy=reset_transition.particles[i].corner_y-reset_transition.particles[i].y;
+        const float near=1/(1+(dx*dx+dy*dy)/11000);
+        const float side=reset_transition.particles[i].corner_x<WIDTH/2?1:-1;
+        const uint32_t pattern=2246822519u*(uint32_t)(i+1);
+        const float spread_x=(pattern>>24)/255.0f,spread_y=((pattern>>8)&255)/255.0f;
+        /* Reverse the pull. Scatter in a fan rather than aiming at another point. */
+        reset_transition.particles[i].vx=side*(55+near*(90+255*spread_x));
+        reset_transition.particles[i].vy=-55-near*(105+260*spread_y);
+    }
+}
 
 static void on_pointer(esp_gsp_handle_t ui,int32_t x,int32_t y,bool pressed,void *ctx)
 {
     (void)ui;(void)ctx;lock();
     if(reset_transition.active){
+        if(!pressed&&!reset_transition.releasing)release_reset_particles(animation_clock_ms());
         pointer_pressed=pressed;
         unlock();
         return;
@@ -230,11 +307,8 @@ static void tick(esp_gsp_handle_t ui,void *ctx)
         return;
     }
     const bool returning=reset_transition.active;
-    float t=1;
-    if(returning){
-        t=fminf(1,(now-reset_transition.start_ms)/(float)RESET_DURATION_MS);
-        t=t*t*(3-2*t);
-    }
+    const float t=returning?ease_reset((now-reset_transition.start_ms)/(float)RESET_TEXT_MS):1;
+    if(returning)move_reset_particles(now);
 #ifndef ESP_PLATFORM
     if(!returning)water_physics_step(&physics,elapsed,(float)settings.wave);
 #endif
@@ -247,8 +321,8 @@ static void tick(esp_gsp_handle_t ui,void *ctx)
         view[i].y=physics.particles[i].y;
         view[i].density=physics.particles[i].density;
         if(returning){
-            view[i].x=interpolate(reset_transition.particles[i].x,view[i].x,t);
-            view[i].y=interpolate(reset_transition.particles[i].y,view[i].y,t);
+            view[i].x=reset_transition.particles[i].x;
+            view[i].y=reset_transition.particles[i].y;
         }
     }
     if(returning){
@@ -258,7 +332,18 @@ static void tick(esp_gsp_handle_t ui,void *ctx)
             bodies[i].y=interpolate(reset_transition.bodies[i].y,bodies[i].y,t);
             bodies[i].angle=interpolate(reset_transition.bodies[i].angle,bodies[i].angle,t);
         }
-        if(t>=1)reset_transition.active=false;
+        if(t>=1&&reset_transition.releasing&&now-reset_transition.release_ms>=RESET_RELEASE_MS){
+            for(int i=0;i<count;++i){
+                WaterParticle *p=&physics.particles[i];
+                p->x=view[i].x;
+                p->y=view[i].y;
+                p->vx=fmaxf(-180,fminf(180,reset_transition.particles[i].vx));
+                p->vy=fmaxf(-180,fminf(180,reset_transition.particles[i].vy));
+            }
+            /* Restore pressure gradually as the burst disperses. */
+            physics.pressure_scale=0.03f;
+            reset_transition.active=false;
+        }
     }
     unlock();render(time,count);
     for(int i=0;i<WATER_BODIES;++i)draw_text(i,&bodies[i]);

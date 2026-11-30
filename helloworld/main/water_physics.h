@@ -31,7 +31,7 @@ typedef struct {
     int attracting;
     float attract_x,attract_y;
     int count;
-    float inverse_radius;
+    float inverse_radius,pressure_scale;
     uint32_t resize_seed;
     WaterParticle particles[WATER_PARTICLES];
     int16_t heads[WATER_GRID_W*WATER_GRID_H],next[WATER_PARTICLES];

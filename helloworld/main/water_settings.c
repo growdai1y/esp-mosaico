@@ -325,18 +325,18 @@ static void button(uint16_t *frame,int x,int y,int w,int h,const char *text,uint
     label(frame,x,y+(h-22)/2,w,text,22,0xffff,true);
 }
 
-enum { RESET_X=28, GEAR_X=451, BUTTON_Y=449, BUTTON_RADIUS=24, HIT_RADIUS=26 };
+enum { BUTTON_RADIUS=24, HIT_RADIUS=26 };
 
 static bool bottom_button_hit(int x,int y,int center_x)
 {
     if(x<center_x-HIT_RADIUS||x>center_x+HIT_RADIUS||
-       y<BUTTON_Y-HIT_RADIUS||y>BUTTON_Y+HIT_RADIUS)return false;
-    const int dx=x-center_x,dy=y-BUTTON_Y;
+       y<WATER_ACTION_Y-HIT_RADIUS||y>WATER_ACTION_Y+HIT_RADIUS)return false;
+    const int dx=x-center_x,dy=y-WATER_ACTION_Y;
     return dx*dx+dy*dy<=HIT_RADIUS*HIT_RADIUS;
 }
 
-bool water_settings_gear_hit(int x,int y){return bottom_button_hit(x,y,GEAR_X);}
-bool water_reset_hit(int x,int y){return bottom_button_hit(x,y,RESET_X);}
+bool water_settings_gear_hit(int x,int y){return bottom_button_hit(x,y,WATER_GEAR_X);}
+bool water_reset_hit(int x,int y){return bottom_button_hit(x,y,WATER_RESET_X);}
 
 void water_reset_icon(uint16_t *frame)
 {
@@ -345,13 +345,13 @@ void water_reset_icon(uint16_t *frame)
         if(sq>BUTTON_RADIUS*BUTTON_RADIUS)continue;
         const bool arc=sq>=10*10&&sq<=13*13&&!(x<-5&&y<0);
         const bool arrow=x>=-15&&x<=-5&&y>=-10&&y<=-3&&y+10>=abs(x+10);
-        frame[(BUTTON_Y+y)*SCREEN+RESET_X+x]=(arc||arrow)?0xffff:0x192a;
+        frame[(WATER_ACTION_Y+y)*SCREEN+WATER_RESET_X+x]=(arc||arrow)?0xffff:0x192a;
     }
 }
 
 void water_settings_gear(uint16_t *frame)
 {
-    const int cx=GEAR_X,cy=BUTTON_Y;
+    const int cx=WATER_GEAR_X,cy=WATER_ACTION_Y;
     for(int y=-BUTTON_RADIUS;y<=BUTTON_RADIUS;++y)for(int x=-BUTTON_RADIUS;x<=BUTTON_RADIUS;++x){
         const int sq=x*x+y*y;
         if(sq>BUTTON_RADIUS*BUTTON_RADIUS)continue;
