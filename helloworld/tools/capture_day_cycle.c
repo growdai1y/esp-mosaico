@@ -51,9 +51,38 @@ static bool capture(WeatherSnapshot *weather,const WaterSettings *settings,int64
 {
     return capture_offset(weather,settings,now,0,folder,name);
 }
+static bool animation(WeatherSnapshot *weather,const WaterSettings *settings,int64_t now,const char *folder,const char *name)
+{
+    WaterSettings active=*settings;WaterTimePolicy policy={0};
+    memset(&scene,0,sizeof scene);water_physics_init(&physics);
+    water_time_policy_apply(&policy,&active,&physics,weather,now);
+    physics.damping=active.viscosity;
+    water_captions_apply(&physics,&active,text,weather_caption_mode(weather,now));
+    for(int i=0;i<180;++i)water_physics_step(&physics,1.0f/60,(float)active.wave);
+    /* Five seconds at 20 fps, with the same brief gesture in both clips. */
+    for(int n=0;n<100;++n){
+        if(n>=20&&n<40)water_physics_attract(&physics,160+(n-20)*8.0f,310);
+        else water_physics_stop_attract(&physics);
+        for(int step=0;step<3;++step)water_physics_step(&physics,1.0f/60,(float)active.wave);
+        scene.particle_count=physics.count;scene.body_count=physics.body_count;
+        memcpy(scene.bodies,physics.bodies,sizeof scene.bodies);
+        memcpy(scene.surface,physics.surface,sizeof scene.surface);
+        for(int i=0;i<physics.count;++i){
+            const WaterParticle *p=&physics.particles[i];
+            scene.particles[i].x=p->x;scene.particles[i].y=p->y;
+            scene.particles[i].density=p->density;scene.particles[i].wake=p->wake;
+        }
+        water_scene_render(frame,&scene,text,weather,now+n/20,3.0+(n+1)/20.0);
+        char filename[64];snprintf(filename,sizeof filename,"%s-%03d",name,n);
+        if(!save(folder,filename))return false;
+    }
+    return true;
+}
 int main(int argc,char **argv)
 {
-    if(argc!=3){fprintf(stderr,"usage: capture_day_cycle FORECAST_JSON OUTPUT_FOLDER\n");return 1;}
+    if(argc<3||argc>4||(argc==4&&strcmp(argv[3],"--animation"))){
+        fprintf(stderr,"usage: capture_day_cycle FORECAST_JSON OUTPUT_FOLDER [--animation]\n");return 1;
+    }
     FILE *f=fopen(argv[1],"rb");if(!f)return 1;
     char *json=calloc(65536,1);if(!json){fclose(f);return 1;}
     const size_t n=fread(json,1,65535,f);fclose(f);
@@ -68,6 +97,11 @@ int main(int argc,char **argv)
     weather.code=1;weather.cloud_cover=14;weather.precipitation=0;
     const WeatherDay today=weather.days[1],tomorrow=weather.days[2];
     const int64_t midnight=today.date;
+    if(argc==4){
+        const bool ok=animation(&weather,&settings,midnight+12*3600,argv[2],"day")&&
+            animation(&weather,&settings,midnight+21*3600+30*60,argv[2],"night");
+        water_settings_close_font();return ok?0:1;
+    }
     struct {const char *name;int64_t now;} cases[]={
         {"01-sunrise",today.sunrise+20*60},
         {"02-noon",midnight+12*3600},
