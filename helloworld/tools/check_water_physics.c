@@ -56,6 +56,36 @@ static void check_text_contact(void)
     puts("PASS: water crosses a rotated glyph's gap, hits ink, and leaves a fading wake");
 }
 
+static void check_touch_distance(void)
+{
+    /* Isolate particles from fluid pressure and text: a distant particle must
+       receive less initial acceleration and travel less in the same time. */
+    const float positions[]={300,360,4}; /* 60, 120, 236px from touch. */
+    float speed[3],travel[3];
+    for(int i=0;i<3;++i){
+        water_physics_init(&s);s.count=1;s.energy=0;
+        s.particles[0]=(WaterParticle){.x=positions[i],.y=100};
+        const float initial=s.particles[0].x;
+        water_physics_attract(&s,240,100);
+        water_physics_step(&s,1.0f/120,0);
+        speed[i]=fabsf(s.particles[0].vx);
+        for(int frame=1;frame<12;++frame)water_physics_step(&s,1.0f/120,0);
+        travel[i]=fabsf(s.particles[0].x-initial);
+    }
+    printf("Touch response: speed %.2f/%.2f/%.2f, travel %.2f/%.2f/%.2f\n",
+           speed[0],speed[1],speed[2],travel[0],travel[1],travel[2]);fflush(stdout);
+    assert(speed[0]>speed[1]*1.5f&&speed[1]>speed[2]*1.5f);
+    assert(travel[0]>travel[1]&&travel[1]>travel[2]&&travel[2]>0);
+    /* The softened centre must stay finite, including an exact hit. */
+    water_physics_init(&s);s.count=1;
+    s.particles[0]=(WaterParticle){.x=240,.y=100};
+    water_physics_attract(&s,240,100);
+    for(int i=0;i<120;++i)water_physics_step(&s,1.0f/120,0);
+    assert(isfinite(s.particles[0].vx)&&isfinite(s.particles[0].vy));
+    assert(hypotf(s.particles[0].x-240,s.particles[0].y-100)<0.01f);
+    puts("PASS: nearby water accelerates and arrives faster; touch centre stays finite");
+}
+
 static float circular_current(int direction)
 {
     const float cx=240,cy=220,radius=58;
@@ -147,6 +177,7 @@ int main(void)
     assert(water_settings_init(&settings));
     for(int i=0;i<WATER_BODIES;++i)water_text_rasterize(settings.messages[i],&captions[i]);
     water_settings_close_font();
+    check_touch_distance();
     check_text_contact();
     check_tank_flip();
     /* Coincident particles can arise when a wave hits a boundary. */

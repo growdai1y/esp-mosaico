@@ -467,7 +467,8 @@ static void particle_step(WaterPhysics *s,float dt,float gx,float gy,bool tilted
 {
     const float inverse_radius=s->inverse_radius;
     const float radius_squared=1/(inverse_radius*inverse_radius);
-    const float follow=s->attracting?1-expf(-6.5f*dt):0;
+    const float attraction_drag=4.0f;
+    const float follow=s->attracting?1-expf(-attraction_drag*dt):0;
     const float inverse_dt=1/dt;
     const float force=tilted?0:85*sqrtf(s->energy);
     const float left=sinf(s->time*1.53f)+0.30f*sinf(s->time*0.53f);
@@ -481,14 +482,20 @@ static void particle_step(WaterPhysics *s,float dt,float gx,float gy,bool tilted
         const float l=clamp(1-p->x/160,0,1),r=clamp((p->x-320)/160,0,1);
         const float lw=l*l*(3-2*l),rw=r*r*(3-2*r);
         if(s->attracting){
-            /* Damped attraction keeps a finite blob through SPH pressure.
-               Release preserves momentum and restores gravity/paddles. */
+            /* Softened inverse-square attraction: a = mu*r/(r^2+e^2)^(3/2).
+               Outside the 60px core nearby water feels more acceleration;
+               the core removes the singularity and SPH keeps a finite blob.
+               Integrate linear drag analytically; release keeps momentum. */
             const unsigned delay=s->trail_delay[i];
             const unsigned sample=(s->trail_head+WATER_TRAIL_SAMPLES-delay)%WATER_TRAIL_SAMPLES;
             const float x=delay?s->trail[sample].x:s->attract_x;
             const float y=delay?s->trail[sample].y:s->attract_y;
             const float dx=x-p->x,dy=y-p->y;
-            float tx=clamp(3.4f*dx,-255,255),ty=clamp(3.4f*dy,-255,255);
+            const float softened_squared=dx*dx+dy*dy+60.0f*60.0f;
+            const float acceleration_scale=36000000.0f/
+                (softened_squared*sqrtf(softened_squared));
+            float tx=acceleration_scale*dx/attraction_drag;
+            float ty=acceleration_scale*dy/attraction_drag;
             if(stirring&&delay<12){
                 /* The front follows the swipe; the tail follows the recorded path. */
                 const float radius=110;
