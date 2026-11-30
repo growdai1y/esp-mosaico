@@ -7,8 +7,10 @@
 #include <stdio.h>
 #include <time.h>
 #include <stdlib.h>
+#include <string.h>
 static WaterPhysics s;
 static WaterText captions[WATER_BODIES];
+static WaterText impact_caption;
 
 static void init_scene(void)
 {
@@ -54,6 +56,41 @@ static void check_text_contact(void)
         }
     }
     puts("PASS: water crosses a rotated glyph's gap, hits ink, and leaves a fading wake");
+}
+
+static void check_settings_punctuation(void)
+{
+    for(int message=0;message<WATER_BODIES;++message){
+        WaterSettings edit={.open=true,.field=3+message,.initial=-1,.vowel=-1};
+        /* Existing English ! and ? keys must append and save literally. */
+        water_settings_tap(&edit,16+6*45+20,201+2*52+20);
+        water_settings_tap(&edit,16+7*45+20,201+2*52+20);
+        assert(strcmp(edit.input,"!?")==0);
+        assert(water_settings_tap(&edit,400,440));
+        assert(strcmp(edit.messages[message],"!?")==0);
+    }
+    puts("PASS: English punctuation keys append and save in all three messages");
+    for(int mode=0;mode<3;++mode){
+        WaterSettings edit={.open=true,.field=3,.keyboard=mode,.initial=-1,.vowel=-1};
+        if(mode==2){
+            /* Compose a pending Korean syllable: h + a + n. */
+            water_settings_tap(&edit,216,273);
+            water_settings_tap(&edit,351,273);
+            water_settings_tap(&edit,81,273);
+        }
+        water_settings_tap(&edit,145,440); /* Dedicated symbols button. */
+        water_settings_tap(&edit,36,221);  /* ! */
+        water_settings_tap(&edit,81,221);  /* ? */
+        assert(strcmp(edit.input,mode==2?"한!?":"!?")==0);
+        water_settings_tap(&edit,145,440);
+        assert(edit.keyboard==mode);
+        water_settings_tap(&edit,215,440); /* Space still has its own button. */
+        assert(strcmp(edit.input,mode==2?"한!? ":"!? ")==0);
+        water_settings_tap(&edit,300,440);
+        assert(water_settings_tap(&edit,400,440));
+        assert(strcmp(edit.messages[0],mode==2?"한!?":"!?")==0);
+    }
+    puts("PASS: symbols work from every language, commit Korean, and return to the previous keyboard");
 }
 
 static void check_touch_distance(void)
@@ -176,7 +213,9 @@ int main(void)
     WaterSettings settings;
     assert(water_settings_init(&settings));
     for(int i=0;i<WATER_BODIES;++i)water_text_rasterize(settings.messages[i],&captions[i]);
+    water_text_rasterize("Hello Leo!!",&impact_caption);
     water_settings_close_font();
+    check_settings_punctuation();
     check_touch_distance();
     check_text_contact();
     check_tank_flip();
@@ -250,12 +289,15 @@ int main(void)
     assert(s.bodies[0].angle>0&&s.bodies[0].angular_velocity>0);
     puts("PASS: surface caption follows the slope");
     init_scene();
+    /* Keep the original strength-10 calibration independent of the user-
+       requested strength-5 startup preference. */
+    const int calibration_strength=10;s.energy=(float)calibration_strength;
     float drift_min[WATER_BODIES]={480,480,480},drift_max[WATER_BODIES]={0};
     float span_sum=0,span_peak=0,peak_y_step=0;
     int samples=0;
     for(int frame=0;frame<600;++frame){
         const float previous_y=s.bodies[0].y;
-        water_physics_step(&s,1.0f/60,WATER_WAVE_DEFAULT);
+        water_physics_step(&s,1.0f/60,(float)calibration_strength);
         validate();
         if(frame<180)continue;
         peak_y_step=fmaxf(peak_y_step,fabsf(s.bodies[0].y-previous_y));
@@ -267,7 +309,7 @@ int main(void)
         for(int x=15;x<466;x+=5){const float y=water_height(&s,(float)x);low=fminf(low,y);high=fmaxf(high,y);}
         const float span=high-low;span_sum+=span;span_peak=fmaxf(span_peak,span);++samples;
     }
-    printf("Default level %d: mean bulk-wave span %.1fpx, peak %.1fpx\n",WATER_WAVE_DEFAULT,span_sum/samples,span_peak);
+    printf("Calibration level %d: mean bulk-wave span %.1fpx, peak %.1fpx\n",calibration_strength,span_sum/samples,span_peak);
     printf("Surface caption peak per-frame vertical movement: %.2f px\n",peak_y_step);
     assert(peak_y_step<2.2f);
     assert(span_sum/samples>40&&span_peak>75);
@@ -351,6 +393,10 @@ int main(void)
     puts("PASS: rectangles exchange velocity and bounce on impact");
 
     init_scene();s.energy=0;
+    /* This impact fixture needs fixed geometry, independent of the user's
+       editable greeting (the live default is exercised by the checks above). */
+    water_physics_set_text_width(&s,0,impact_caption.width+6);
+    water_physics_set_text_contact(&s,0,impact_caption.contact,impact_caption.width,WATER_TEXT_HEIGHT);
     WaterBody *floater=&s.bodies[0],*sinker=&s.bodies[2];
     floater->x=155;floater->y=water_height(&s,155)+floater->half_height;
     sinker->x=floater->x+floater->half_width+sinker->half_width-16;

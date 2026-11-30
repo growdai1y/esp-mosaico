@@ -1,5 +1,8 @@
 #include "water_ui.h"
 #include "water_reset.h"
+#include "water_scene.h"
+#include "water_captions.h"
+#include "water_time_policy.h"
 #define GSP_BUNDLE_ENABLE_RAW_IDS 1
 #include "bundle_gsp.h"
 #include <math.h>
@@ -8,6 +11,9 @@
 #include <string.h>
 #include <stdint.h>
 #include "water_settings.h"
+#include "weather_service.h"
+#include "weather_render.h"
+#include <time.h>
 #ifndef ESP_PLATFORM
 #include "gsp_sim_bridge.h"
 #endif
@@ -24,11 +30,18 @@
 static void *timer;
 static WaterPhysics physics;
 static uint16_t *frame;
-static struct {float x,y,density,wake;} view[WATER_PARTICLES];
+static WaterSceneSnapshot scene;
+static int caption_mode=-1;
+static WaterTimePolicy time_policy;
+static WaterTimeSlider time_slider;
+static uint64_t last_slider_ms;
 static WaterSettings settings;
 static WaterText messages[WATER_BODIES];
 static bool pointer_pressed;
 static WaterReset reset_transition;
+static WeatherServiceState weather_view;
+static bool weather_started;
+static int64_t last_clock_minute=-1;
 
 static uint64_t animation_clock_ms(void)
 {
@@ -39,11 +52,12 @@ static uint64_t animation_clock_ms(void)
 #endif
 }
 
-static void configure_caption(int index)
+static void sync_captions(bool force,int64_t display_now)
 {
-    const WaterText *text=&messages[index];
-    water_physics_set_text_width(&physics,index,text->width+6);
-    water_physics_set_text_contact(&physics,index,text->contact,text->width,WATER_TEXT_HEIGHT);
+    const WeatherCaptionMode mode=weather_caption_mode(&weather_view.weather,display_now);
+    if(force||caption_mode!=(int)mode){
+        water_captions_apply(&physics,&settings,messages,mode);caption_mode=(int)mode;
+    }
 }
 
 static void advance_animation(float elapsed)
@@ -86,7 +100,8 @@ static void reset_animation(void)
     physics.energy=(float)settings.wave;
     physics.damping=settings.viscosity;
     water_physics_set_particle_count(&physics,settings.particles);
-    for(int i=0;i<WATER_BODIES;++i)configure_caption(i);
+    water_time_policy_apply(&time_policy,&settings,&physics,&weather_view.weather,(int64_t)time(NULL));
+    sync_captions(true,water_time_slider_now(&time_slider,(int64_t)time(NULL)));
 #ifndef ESP_PLATFORM
     last_tick_ms=0;
 #endif
@@ -104,14 +119,17 @@ static void on_pointer(esp_gsp_handle_t ui,int32_t x,int32_t y,bool pressed,void
         if(pressed&&!pointer_pressed&&water_settings_tap(&settings,(int)x,(int)y)){
             physics.damping=settings.viscosity;
             water_physics_set_particle_count(&physics,settings.particles);
-            for(int i=0;i<WATER_BODIES;++i){
-                water_text_rasterize(settings.messages[i],&messages[i]);
-                configure_caption(i);
-            }
+            sync_captions(true,water_time_slider_now(&time_slider,(int64_t)time(NULL)));
         }
         pointer_pressed=pressed;
         unlock();
         return;
+    }
+    if(water_time_slider_pointer(&time_slider,(int)x,(int)y,pressed,pressed&&!pointer_pressed)){
+        water_physics_stop_attract(&physics);water_physics_release(&physics);
+        last_slider_ms=animation_clock_ms();
+        pointer_pressed=pressed;settings.dirty=true;
+        unlock();return;
     }
     if(pressed&&!pointer_pressed&&water_reset_hit((int)x,(int)y)){
         water_reset_begin(&reset_transition,&physics);
@@ -133,66 +151,6 @@ static void on_pointer(esp_gsp_handle_t ui,int32_t x,int32_t y,bool pressed,void
     pointer_pressed=pressed;
     unlock();
 }
-static uint16_t rgb(unsigned r,unsigned g,unsigned b){return (uint16_t)(((r>>3)<<11)|((g>>2)<<5)|(b>>3));}
-static void pixel(int x,int y,uint16_t color){if((unsigned)x<WIDTH&&(unsigned)y<HEIGHT)frame[y*WIDTH+x]=color;}
-static void draw_text(int index,const WaterBody *body)
-{
-    const float cs=cosf(body->angle),sn=sinf(body->angle);
-    const float cx=body->x+body->half_height*sn,cy=body->y-body->half_height*cs;
-    const int width=messages[index].width,height=WATER_TEXT_HEIGHT;
-    const float hw=width*0.5f,hh=height*0.5f;
-    const float ex=hw*fabsf(cs)+hh*fabsf(sn),ey=hw*fabsf(sn)+hh*fabsf(cs);
-    const int x0=(int)fmaxf(0,floorf(cx-ex)),x1=(int)fminf(WIDTH,ceilf(cx+ex));
-    const int y0=(int)fmaxf(0,floorf(cy-ey)),y1=(int)fminf(HEIGHT,ceilf(cy+ey));
-    for(int y=y0;y<y1;++y){
-        const float dx=x0+0.5f-cx,dy=y+0.5f-cy;
-        float u=dx*cs+dy*sn+hw,v=-dx*sn+dy*cs+hh;
-        for(int x=x0;x<x1;++x,u+=cs,v-=sn){
-            if(u<0||u>=width||v<0||v>=height)continue;
-            const unsigned alpha=messages[index].alpha[(int)v*width+(int)u];
-            if(alpha==0)continue;
-            uint16_t *dst=frame+y*WIDTH+x;
-            const uint16_t color=0xffff;
-            if(alpha==255){*dst=color;continue;}
-            const unsigned inv=255-alpha;
-            const unsigned r=((color>>11)*alpha+(*dst>>11)*inv+127)/255;
-            const unsigned g=(((color>>5)&63)*alpha+((*dst>>5)&63)*inv+127)/255;
-            const unsigned b=((color&31)*alpha+(*dst&31)*inv+127)/255;
-            *dst=(uint16_t)((r<<11)|(g<<5)|b);
-        }
-    }
-}
-static void render(float time,int count)
-{
-    memset(frame,0,WIDTH*HEIGHT*2);
-    const float angle=time*0.34f;
-    float ray_cos[8],ray_sin[8];
-    for(int i=0;i<8;++i){const float a=angle+i*0.78539816f;ray_cos[i]=cosf(a);ray_sin[i]=sinf(a);}
-    for(int y=45;y<=115;++y)for(int x=357;x<=427;++x){
-        const float dx=x-392.0f,dy=y-80.0f,r2=dx*dx+dy*dy;
-        if(r2<400)pixel(x,y,rgb(255,204,70));
-        else if(r2>26*26&&r2<35*35){
-            for(int ray=0;ray<8;++ray){
-                const float cs=ray_cos[ray],sn=ray_sin[ray];
-                if(dx*cs+dy*sn>0&&fabsf(dx*sn-dy*cs)<1.3f){pixel(x,y,rgb(255,185,65));break;}
-            }
-        }
-    }
-    for(int i=0;i<count;++i){
-        const int x=(int)(view[i].x+0.5f),cy=(int)(view[i].y+0.5f);
-        const int cx=x>WIDTH-5?WIDTH-5:x;
-        const unsigned green=view[i].density<1.0f?205:125;
-        const float wake=view[i].wake;
-        const uint16_t core=wake>0?rgb(30+(unsigned)(45*wake),green+(unsigned)((248-green)*wake),255):rgb(30,green,255);
-        const uint16_t edge=rgb(12,70,160);
-        static const int span[]={0,2,3,3,4,3,3,2,0};
-        static const int inner[]={-1,-1,1,2,2,2,1,-1,-1};
-        for(int row=0;row<9;++row){
-            uint16_t *dst=frame+(cy+row-4)*WIDTH+cx;
-            for(int x=-span[row];x<=span[row];++x)dst[x]=abs(x)<=inner[row]?core:edge;
-        }
-    }
-}
 
 static void draw(const esp_gsp_canvas_surface_t *surface,void *ctx)
 {
@@ -206,15 +164,29 @@ static void draw(const esp_gsp_canvas_surface_t *surface,void *ctx)
 }
 static void tick(esp_gsp_handle_t ui,void *ctx)
 {
-    (void)ctx;lock();
-    const uint64_t now=animation_clock_ms();
+    (void)ctx;
+    const int64_t wall_time=(int64_t)time(NULL);
+    const unsigned previous_revision=weather_view.revision;
+    if(weather_started)weather_service_get(&weather_view);
+    lock();
+    const uint64_t slider_now=animation_clock_ms();
+    const float slider_elapsed=last_slider_ms?(slider_now-last_slider_ms)/1000.0f:0;
+    last_slider_ms=slider_now;
+    if(water_time_slider_step(&time_slider,slider_elapsed))settings.dirty=true;
+    const int64_t display_time=water_time_slider_now(&time_slider,wall_time);
+    water_time_policy_apply(&time_policy,&settings,&physics,&weather_view.weather,wall_time);
+    sync_captions(false,display_time);
+    if(previous_revision!=weather_view.revision||last_clock_minute!=display_time/60)settings.dirty=true;
+    last_clock_minute=display_time/60;
 #ifndef ESP_PLATFORM
+    const uint64_t now=animation_clock_ms();
     const float elapsed=last_tick_ms?fminf(0.05f,(now-last_tick_ms)/1000.0f):0;
     last_tick_ms=now;
 #endif
     if(settings.open){
         if(settings.dirty){
             water_settings_render(&settings,frame);
+            weather_render_clock(frame,&weather_view.weather,display_time);
             settings.dirty=false;
             unlock();
             (void)esp_gsp_canvas_invalidate(ui,GSP_HELLO_BIND_WATER_SURFACE);
@@ -226,21 +198,20 @@ static void tick(esp_gsp_handle_t ui,void *ctx)
 #ifndef ESP_PLATFORM
     advance_animation(elapsed);
 #endif
-    WaterBody bodies[WATER_BODIES];
-    memcpy(bodies,physics.bodies,sizeof bodies);
+    memcpy(scene.bodies,physics.bodies,sizeof scene.bodies);
+    memcpy(scene.surface,physics.surface,sizeof scene.surface);
+    scene.particle_count=physics.count;scene.body_count=physics.body_count;
+    scene.time_slider=time_slider;
     const int count=physics.count;
-    const float time=physics.time;
     for(int i=0;i<count;++i){
         const WaterParticle *p=&physics.particles[i];
-        view[i].x=p->x;
-        view[i].y=p->y;
-        view[i].density=p->density;
-        view[i].wake=p->wake;
+        scene.particles[i].x=p->x;
+        scene.particles[i].y=p->y;
+        scene.particles[i].density=p->density;
+        scene.particles[i].wake=p->wake;
     }
-    unlock();render(time,count);
-    for(int i=0;i<WATER_BODIES;++i)draw_text(i,&bodies[i]);
-    water_reset_icon(frame);
-    water_settings_gear(frame);
+    unlock();
+    water_scene_render(frame,&scene,messages,&weather_view.weather,display_time,slider_now/1000.0);
     (void)esp_gsp_canvas_invalidate(ui,GSP_HELLO_BIND_WATER_SURFACE);
 }
 esp_gsp_err_t water_ui_init(esp_gsp_handle_t ui)
@@ -253,10 +224,12 @@ esp_gsp_err_t water_ui_init(esp_gsp_handle_t ui)
 #endif
     if(!frame)return ESP_GSP_ERR_NO_MEM;
     if(!water_settings_init(&settings)){free(frame);frame=NULL;return ESP_GSP_FAIL;}
+    memset(&weather_view,0,sizeof weather_view);weather_view.weather.location=weather_default_location();
+    weather_started=weather_service_init();last_clock_minute=-1;
+    memset(&time_policy,0,sizeof time_policy);
+    memset(&time_slider,0,sizeof time_slider);last_slider_ms=0;
     pointer_pressed=false;
     reset_transition.active=false;
-    for(int i=0;i<WATER_BODIES;++i)
-        water_text_rasterize(settings.messages[i],&messages[i]);
     reset_animation();
     esp_gsp_err_t rc=esp_gsp_set_pointer_observer(ui,on_pointer,NULL);if(rc!=ESP_GSP_OK)return rc;
     tick(ui,NULL);
@@ -275,6 +248,7 @@ esp_gsp_err_t water_ui_init(esp_gsp_handle_t ui)
 void water_ui_deinit(esp_gsp_handle_t ui)
 {
     if(timer){(void)esp_gsp_timer_delete(ui,timer);timer=NULL;}
+    if(weather_started){weather_service_shutdown();weather_started=false;}
 #ifdef ESP_PLATFORM
     if(worker){vTaskDelete(worker);worker=NULL;}
 #endif
