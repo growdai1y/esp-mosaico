@@ -105,6 +105,12 @@ void water_physics_drag(WaterPhysics *s,float x,float y)
     s->vx=s->vy=s->angular_velocity=0;confine(s);
 }
 void water_physics_release(WaterPhysics *s){s->dragging=0;s->vx=s->vy=s->angular_velocity=0;}
+void water_physics_attract(WaterPhysics *s,float x,float y)
+{
+    if(s->dragging)return;
+    s->attracting=1;s->attract_x=clamp(x,4,476);s->attract_y=clamp(y,4,426);
+}
+void water_physics_stop_attract(WaterPhysics *s){s->attracting=0;}
 static void particle_bounds(WaterParticle *p)
 {
     p->x=clamp(p->x,4,476);p->y=clamp(p->y,4,426);
@@ -121,8 +127,17 @@ static void particle_step(WaterPhysics *s,float dt)
            the edge particles upward. Smooth falloff avoids a sharp shear seam. */
         const float l=clamp(1-p->x/160,0,1),r=clamp((p->x-320)/160,0,1);
         const float lw=l*l*(3-2*l),rw=r*r*(3-2*r);
-        p->vx=(p->vx+force*(left*lw-right*rw)*dt)*drag;
-        p->vy=(p->vy+(360-force*0.08f*(left*lw+right*rw))*dt)*drag;
+        if(s->attracting){
+            /* Damped attraction keeps a finite blob through SPH pressure.
+               Release preserves momentum and restores gravity/paddles. */
+            const float follow=1-expf(-9*dt);
+            const float tx=clamp(4*(s->attract_x-p->x),-380,380);
+            const float ty=clamp(4*(s->attract_y-p->y),-380,380);
+            p->vx+=(tx-p->vx)*follow;p->vy+=(ty-p->vy)*follow;
+        }else{
+            p->vx=(p->vx+force*(left*lw-right*rw)*dt)*drag;
+            p->vy=(p->vy+(360-force*0.08f*(left*lw+right*rw))*dt)*drag;
+        }
         p->x+=p->vx*dt;p->y+=p->vy*dt;particle_bounds(p);
     }
     grid(s);

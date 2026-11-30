@@ -2,6 +2,31 @@
 
 ESP-Mosaico의 검은 화면 가운데에 파란 수면을 그리고, **Hello 승재!!**가 처음부터 물결 위에 떠 있는 애니메이션을 표시합니다. 오른쪽 위 태양의 햇살은 시계 방향으로 회전합니다.
 
+## 이 PC의 개발 환경 (2026-11-30)
+
+- 원본 저장소: `C:\dev\git\esp-mosaico` (commit `0b531b1b1ae1829a56d805a981f88f237327e2bc`)
+- 이 폴더는 원본 저장소의 `helloworld`를 복사한 작업본입니다. Git 저장소와 자동 동기화되지 않습니다.
+- 설치 루트: `C:\dev\esp-mosaico`
+- ESP-IDF: release/v6.2, commit `2b10d1278a547f5dc92efbe516144b4ae85f80cb`
+- ESP32-S31 GCC 16.1.0, CMake 4.0.3, Ninja 1.12.1, Microsoft C++ Build Tools 2022 및 Windows SDK 설치 완료
+- GSP 컴포넌트 1.5.1, GSPC 요구 버전 0.6.1. 시뮬레이터 1.5.1의 `--capabilities` 실행 확인 완료
+- Python 3.12 가상환경은 Codex 번들 Python을 기반으로 합니다. Codex 런타임 경로가 사라질 경우 Python 환경을 재생성해야 합니다.
+
+개발 도구 설치 후 `tools/activate.ps1`을 `C:\dev\esp-mosaico\activate.ps1`로 복사합니다. 이 파일은 설치 루트를 기준으로 ESP-IDF와 Python 환경을 활성화합니다. 필요한 디렉터리는 `esp-idf`, `esp-mosaico-bsp`, `esp-mosaico-utils`, `tools`, `venv`입니다.
+
+PowerShell에서 이 폴더로 이동한 뒤 아래 명령을 사용합니다. 스크립트가 개발 환경을 자동으로 활성화합니다.
+
+```powershell
+.\build-firmware.ps1
+.\run-gsp-preview.ps1
+```
+
+2026-11-30 검증 완료: 사용자가 Windows 앱 제어 설정을 변경한 뒤 ESP32-S31 펌웨어 빌드, 물리 검사 전체, GSP 480×480 렌더링 및 프레임 간 애니메이션 변화 검사를 통과했습니다. 펌웨어는 `build-gsp/mosaico_helloworld.bin`에 생성됩니다. 현재 앱 파티션 여유는 약 4%이므로 기능 추가 시 파티션 크기를 검토하세요. 실제 보드 플래시와 하드웨어 검증은 수행하지 않았습니다.
+
+웹 미리보기 기본 주소는 http://127.0.0.1:3222/ 입니다. 포트가 사용 중이면 실행 로그에 출력된 주소를 사용하세요. 이번 검증 화면은 `C:\dev\esp-mosaico\helloworld-live.png`, 검증 스크립트는 `C:\dev\esp-mosaico\verify-preview.py`에 있습니다.
+
+설치 및 오류 로그: `C:\dev\esp-mosaico\*.log`. 기존의 문서만 남은 `managed_components`는 `C:\dev\esp-mosaico\backups\managed_components-docs`에 보관하고 공식 패키지를 복원했습니다.
+
 ## 코드를 읽는 순서
 
 `main/app.hpp`에서 화면과 글을 준비합니다.
@@ -58,11 +83,19 @@ PowerShell에서 프로젝트 폴더로 이동한 뒤 실행합니다.
 결과는 `build-gsp/`에 생성됩니다. `sdkconfig.defaults`는 새 빌드의 기본 설정입니다. 플래시는 보드의 현재 펌웨어를 덮어쓰므로 연결 포트와 기존 펌웨어를 확인한 다음 ESP-IDF의 `-B build-gsp`를 지정해 실행하세요.
 
 ```powershell
-. 'C:\dev\espressif\esp-idf-mosaico\export.ps1'
+. 'C:\dev\esp-mosaico\activate.ps1'
 idf.py --preview --no-configdep -B build-gsp -p COM3 flash monitor
 ```
 
 `COM3`은 실제 포트로 바꾸고, 모니터는 `Ctrl + ]`로 종료합니다. ESP-IDF 6.2의 선택적 `configdep`은 공백이 있는 경로 문제로 끕니다. 실제 보드 화면은 별도로 검증해야 합니다.
+
+## 터치로 물 모으기
+
+애니메이션 영역의 빈 곳을 누르고 있으면 2,048개 물 입자가 해당 위치로 모입니다. 누른 채 이동하면 모이는 위치도 따라갑니다. 터치를 놓으면 현재 속도를 유지하면서 중력과 기존 파도가 다시 적용되어 물이 쏟아집니다. 마우스로는 왼쪽 버튼을 누르고 이동하면 됩니다.
+
+글자를 누르면 기존 글자 드래그가 우선합니다. 하단 조절 바에서 시작한 터치와 숫자 키패드 입력은 물을 끌어당기지 않습니다. 끌어당기는 동안에도 SPH 압력·점성·벽 충돌은 유지됩니다. 터치 위치는 물리 영역 안으로 제한합니다.
+
+검증: 기존 물리 검사와 새 모으기·이동·놓기·모서리 안정성 검사 통과. 공식 GSP 입력 API로 누르기/이동/놓기를 주입한 결과, 물의 화면상 평균 높이가 약 340px → 109px → 346px로 변하는 것을 확인했습니다. ESP32-S31 펌웨어 빌드도 통과했으며, 실제 보드 터치와 처리 성능은 별도 검증이 필요합니다.
 
 ## 입자 유체와 글자 부력
 

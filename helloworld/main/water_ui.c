@@ -56,9 +56,14 @@ static void unlock(void){}
 static void on_pointer(esp_gsp_handle_t ui,int32_t x,int32_t y,bool pressed,void *ctx)
 {
     (void)ui;(void)ctx;lock();
-    if(!editing_strength&&pressed&&!pointer_pressed)(void)water_physics_grab(&physics,(float)x,(float)y);
+    if(!editing_strength&&pressed&&!pointer_pressed&&x>=0&&x<WIDTH&&y>=0&&y<HEIGHT){
+        if(!water_physics_grab(&physics,(float)x,(float)y))
+            water_physics_attract(&physics,(float)x,(float)y);
+    }
     if(pressed&&physics.dragging)water_physics_drag(&physics,(float)x,(float)y);
+    if(pressed&&physics.attracting)water_physics_attract(&physics,(float)x,(float)y);
     if(!pressed&&pointer_pressed&&physics.dragging){water_physics_drag(&physics,(float)x,(float)y);water_physics_release(&physics);}
+    if(!pressed)water_physics_stop_attract(&physics);
     pointer_pressed=pressed;unlock();
 }
 static void on_event(esp_gsp_handle_t ui,const esp_gsp_event_t *event,void *ctx)

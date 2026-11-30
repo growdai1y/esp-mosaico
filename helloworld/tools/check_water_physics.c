@@ -1,4 +1,4 @@
-﻿#include "water_physics.h"
+#include "water_physics.h"
 #include <assert.h>
 #include <math.h>
 #include <stdio.h>
@@ -77,5 +77,27 @@ int main(void)
     }
     printf("Default level 5: mean bulk-wave span %.1fpx, peak %.1fpx\n",span_sum/samples,span_peak);
     assert(span_sum/samples>50); /* Regressions must not restore the weak default swell. */
+    water_physics_init(&s);s.energy=0;
+    water_physics_attract(&s,240,100);
+    for(int i=0;i<240;++i){water_physics_step(&s,1.0f/60,0);validate();}
+    float held_y=0,held_distance=0;
+    for(int i=0;i<s.count;++i){const WaterParticle *p=&s.particles[i];held_y+=p->y/s.count;held_distance+=hypotf(p->x-240,p->y-100)/s.count;}
+    printf("Held water: mean y %.1f, radius %.1f\n",held_y,held_distance);fflush(stdout);
+    assert(held_y<150&&held_distance<100);
+    water_physics_attract(&s,360,130);
+    for(int i=0;i<120;++i){water_physics_step(&s,1.0f/60,5);validate();}
+    float moved_x=0;for(int i=0;i<s.count;++i)moved_x+=s.particles[i].x/s.count;
+    assert(moved_x>310);
+    const float before_vy=s.particles[0].vy;
+    water_physics_stop_attract(&s);assert(!s.attracting&&s.particles[0].vy==before_vy);
+    for(int i=0;i<90;++i){water_physics_step(&s,1.0f/60,0);validate();}
+    float released_y=0;for(int i=0;i<s.count;++i)released_y+=s.particles[i].y/s.count;
+    assert(released_y>held_y+100);
+    for(int edge=0;edge<4;++edge){
+        water_physics_attract(&s,(edge&1)?900:-100,(edge&2)?900:-100);
+        for(int i=0;i<45;++i){water_physics_step(&s,1.0f/60,200);validate();}
+        water_physics_stop_attract(&s);
+    }
+    puts("PASS: held water gathers, follows pointer, falls after release, stays bounded at corners");
     return 0;
 }

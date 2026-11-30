@@ -1,7 +1,9 @@
 cmake_minimum_required(VERSION 3.16)
 
 # Use the ESP-IDF installation selected for this project.
-set(ENV{IDF_PATH} "C:/dev/espressif/esp-idf-mosaico")
+if(NOT DEFINED ENV{IDF_PATH})
+    message(FATAL_ERROR "Run C:/dev/esp-mosaico/activate.ps1 first")
+endif()
 set(IDF_TARGET "esp32s31" CACHE STRING "Mosaico chip")
 
 # configdep 0.2.3 misreads Windows paths containing spaces ("10 projects").

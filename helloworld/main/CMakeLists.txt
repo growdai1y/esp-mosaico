@@ -12,7 +12,7 @@ gsp_add_bundle(${COMPONENT_LIB} SCENES "${CMAKE_BINARY_DIR}/generated-ui/main.js
 # 공식 Mosaico 도구가 Windows 공백 경로의 GSP 의존성 파일을 보정합니다.
 if(CMAKE_HOST_WIN32)
     idf_build_get_property(build_python PYTHON)
-    set(normalizer "C:/dev/espressif/esp-mosaico-vibe/submodule/esp-mosaico-utils/mosaico-tools/tools/normalize_gsp_depfile.py")
+    set(normalizer "$ENV{ESP_MOSAICO_HOME}/esp-mosaico-utils/mosaico-tools/tools/normalize_gsp_depfile.py")
     set(bundle_dir "${CMAKE_CURRENT_BINARY_DIR}/gsp_gen_bundle")
     if(EXISTS "${bundle_dir}/bundle.d")
         execute_process(COMMAND "${build_python}" "${normalizer}" "${bundle_dir}/bundle.d"
