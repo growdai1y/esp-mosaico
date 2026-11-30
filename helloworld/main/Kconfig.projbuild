@@ -1,0 +1,13 @@
+menu "Mosaico weather"
+    config MOSAICO_WEATHER_WIFI
+        bool "Connect Mosaico to Wi-Fi for weather and time"
+        default y
+    config MOSAICO_WIFI_SSID
+        string "Wi-Fi SSID"
+        default ""
+        help
+            Set locally with idf.py menuconfig. Do not commit your sdkconfig.
+    config MOSAICO_WIFI_PASSWORD
+        string "Wi-Fi password"
+        default ""
+endmenu

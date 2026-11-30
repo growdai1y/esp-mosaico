@@ -1,8 +1,9 @@
 #pragma once
 #include <stdint.h>
 #define WATER_WAVE_MAX 20
-#define WATER_WAVE_DEFAULT 10
+#define WATER_WAVE_DEFAULT 5
 #define WATER_VISCOSITY_DEFAULT 5.0f
+#define WATER_VISCOSITY_MAX 10.0f
 #define WATER_PARTICLES 1200
 #define WATER_PARTICLES_DEFAULT 1200
 #define WATER_PARTICLES_MIN 640
@@ -31,7 +32,9 @@ typedef struct {
 } WaterBody;
 typedef struct {
     float phase,amplitude,energy,time,damping;
+    float interaction_scale; /* Day 1.0, night 0.4: attraction/stir/reset. */
     WaterBody bodies[WATER_BODIES];
+    int body_count;
     struct { const uint8_t *contact; int width,height; } ink[WATER_BODIES];
     int dragging; /* selected index + 1; zero means no selection */
     float grab_x,grab_y,grab_local_x,grab_local_y;
@@ -60,6 +63,7 @@ void water_physics_step(WaterPhysics *state,float seconds,float strength);
 void water_physics_step_tilt(WaterPhysics *state,float seconds,float gravity_x,float gravity_y);
 void water_physics_end_tilt(WaterPhysics *state);
 void water_physics_set_text_width(WaterPhysics *state,int index,int width);
+void water_physics_set_body_count(WaterPhysics *state,int count);
 void water_physics_build_text_contact(const uint8_t *alpha,int width,int height,uint8_t *contact);
 void water_physics_set_text_contact(WaterPhysics *state,int index,const uint8_t *contact,int width,int height);
 int water_physics_grab(WaterPhysics *state,float x,float y);

@@ -16,7 +16,7 @@ typedef struct {
 } WaterText;
 
 typedef struct {
-    bool open, dirty;
+    bool open, dirty, weather_page;
     int field, keyboard, initial, vowel, final;
     int particles;
     int32_t wave;
@@ -35,3 +35,6 @@ void water_settings_gear(uint16_t *frame);
 bool water_reset_hit(int x,int y);
 void water_reset_icon(uint16_t *frame);
 void water_text_rasterize(const char *text,WaterText *out);
+void water_text_draw(uint16_t *frame,int x,int y,int box,const char *text,int size,uint16_t color);
+void water_text_draw_right(uint16_t *frame,int right,int y,int box,const char *text,int size,uint16_t color);
+void water_text_draw_center(uint16_t *frame,int x,int y,int box,const char *text,int size,uint16_t color);

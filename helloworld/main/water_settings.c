@@ -1,13 +1,15 @@
 #include "water_settings.h"
 #include "water_physics.h"
 #include "water_text_defaults.h"
+#include "weather_service.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 enum { SCREEN=480, GLYPH_W=24, GLYPH_H=28, BITMAP_BYTES=168, GLYPH_BYTES=169,
-       GLYPHS=95+51+11172, NO_FIELD=-1, WAVE, VISCOSITY, PARTICLES, MESSAGE_1 };
+       GLYPHS=95+51+11172, NO_FIELD=-1, WAVE, VISCOSITY, PARTICLES, MESSAGE_1,
+       REGION=MESSAGE_1+WATER_BODIES };
 static const uint8_t *glyphs;
 #ifdef ESP_PLATFORM
 extern const uint8_t atlas_start[] asm("_binary_water_glyphs_bin_start");
@@ -219,11 +221,13 @@ static bool save_field(WaterSettings *s)
     commit_syllable(s);
     if(!s->input[0])return false;
     char *end;
-    if(s->field>=MESSAGE_1){
+    if(s->field==REGION){
+        if(!weather_service_search(s->input))return false;
+    }else if(s->field>=MESSAGE_1){
         memcpy(s->messages[s->field-MESSAGE_1],s->input,sizeof s->input);
     }else if(s->field==VISCOSITY){
         const float value=strtof(s->input,&end);
-        if(*end||!(value>=0&&value<=7))return false;
+        if(*end||!(value>=0&&value<=WATER_VISCOSITY_MAX))return false;
         s->viscosity=value;
     }else{
         const long long value=strtoll(s->input,&end,10);
@@ -246,7 +250,9 @@ static unsigned keyboard_key(const WaterSettings *s,int i)
     static const char number[]="1234567890.";
     static const char lower[]="qwertyuiopasdfghjklzxcvbnm!?.,0123456789";
     static const char upper[]="QWERTYUIOPASDFGHJKLZXCVBNM!?.,0123456789";
+    static const char symbols[]="!?.,:;\"'()[]{}<>+-=*/\\_@#$%&|~`^";
     if(s->field<MESSAGE_1)return i<(s->field==VISCOSITY?11:10)?number[i]:0;
+    if(s->keyboard>=3)return i<(int)strlen(symbols)?symbols[i]:0;
     if(s->keyboard==2)return korean[i];
     const char *keys=s->keyboard==1?upper:lower;
     return i<(int)strlen(keys)?keys[i]:0;
@@ -262,7 +268,18 @@ bool water_settings_tap(WaterSettings *s,int x,int y)
     }
     s->dirty=true;
     if(s->field==NO_FIELD){
-        if(y<72&&x>=360){s->open=false;return false;}
+        if(y<72&&x>=360){if(s->weather_page)s->weather_page=false;else s->open=false;return false;}
+        if(s->weather_page){
+            if(y>=135&&y<183&&x>=20&&x<460){
+                s->field=REGION;s->input[0]=0;s->keyboard=2;
+                s->initial=s->vowel=-1;s->final=0;s->error=NULL;
+            }else if(y>=195&&y<240&&x>=20&&x<230)weather_service_refresh();
+            else if(y>=259&&y<434&&x>=20&&x<460){
+                weather_service_select((y-259)/35);
+            }
+            return false;
+        }
+        if(y<72&&x>=270&&x<355){s->weather_page=true;return false;}
         if(y>=78&&y<78+(MESSAGE_1+WATER_BODIES)*64&&x>=20&&x<460){
             s->field=(y-78)/64;
             value_string(s,s->field,s->input);
@@ -280,8 +297,13 @@ bool water_settings_tap(WaterSettings *s,int x,int y)
             if(save_field(s))return true;
             s->error=default_error;
         }else if(x>=270)delete_key(s);
-        else if(x>=110&&s->field>=MESSAGE_1)key_input(s,' ');
-        else if(x>=10&&x<105&&s->field>=MESSAGE_1){commit_syllable(s);s->keyboard=(s->keyboard+1)%3;}
+        else if(x>=180&&s->field>=MESSAGE_1)key_input(s,' ');
+        else if(x>=110&&s->field>=MESSAGE_1){
+            commit_syllable(s);
+            /* Keep the selected language while visiting the symbols page. */
+            s->keyboard+=s->keyboard>=3?-3:3;
+        }
+        else if(x>=10&&x<105&&s->field>=MESSAGE_1){commit_syllable(s);s->keyboard=(s->keyboard%3+1)%3;}
         return false;
     }
     if(x>=370&&y>=80&&y<132){
@@ -318,6 +340,20 @@ static void label(uint16_t *frame,int x,int y,int box,const char *text,int size,
             if(shade(g,col*raw/width-cursor,row*GLYPH_H/size)>=2)frame[(y+row)*SCREEN+x+col]=color;
         cursor=source_end;
     }
+}
+void water_text_draw(uint16_t *frame,int x,int y,int box,const char *text,int size,uint16_t color)
+{
+    label(frame,x,y,box,text,size,color,false);
+}
+void water_text_draw_right(uint16_t *frame,int right,int y,int box,const char *text,int size,uint16_t color)
+{
+    const int scaled=text_width(text)*size/24;
+    const int width=scaled<box?scaled:box;
+    label(frame,right-width,y,box,text,size,color,false);
+}
+void water_text_draw_center(uint16_t *frame,int x,int y,int box,const char *text,int size,uint16_t color)
+{
+    label(frame,x,y,box,text,size,color,true);
 }
 
 static void button(uint16_t *frame,int x,int y,int w,int h,const char *text,uint16_t fill)
@@ -367,7 +403,24 @@ void water_settings_render(const WaterSettings *s,uint16_t *frame)
 {
     rect(frame,0,0,SCREEN,SCREEN,0x0863);
     if(s->field==NO_FIELD){
-        label(frame,22,23,300,"설정",28,0xffff,false);
+        if(s->weather_page){
+            static WeatherServiceState weather;weather_service_get(&weather);
+            label(frame,190,23,165,"날씨",28,0xffff,false);
+            button(frame,365,16,93,45,"뒤로",0x2249);
+            label(frame,24,79,430,weather.weather.location.name,25,0xffff,false);
+            label(frame,24,109,430,weather.status,17,0x9dfb,false);
+            button(frame,20,135,440,48,"지역 검색",0x2249);
+            button(frame,20,195,210,44,"지금 갱신",0x2249);
+            label(frame,240,205,215,"Open-Meteo",17,0x9dfb,false);
+            for(int i=0;i<weather.candidate_count;++i){
+                char name[200];snprintf(name,sizeof name,"%s  %s",weather.candidates[i].name,weather.candidates[i].area);
+                button(frame,20,259+i*35,440,31,name,0x2249);
+            }
+            label(frame,24,446,430,weather.search_status,17,0x9dfb,false);
+            return;
+        }
+        label(frame,190,23,75,"설정",28,0xffff,false);
+        button(frame,270,16,85,45,"날씨",0x2249);
         button(frame,365,16,93,45,"닫기",0x2249);
         for(int i=0;i<MESSAGE_1+WATER_BODIES;++i){
             const int y=78+i*64;
@@ -380,7 +433,7 @@ void water_settings_render(const WaterSettings *s,uint16_t *frame)
         }
         return;
     }
-    label(frame,22,23,320,labels[s->field],28,0xffff,false);
+    label(frame,190,23,165,s->field==REGION?"지역 검색":labels[s->field],23,0xffff,false);
     button(frame,365,16,93,45,"취소",0x2249);
     rect(frame,20,80,345,52,0x1128);
     char edit[WATER_MESSAGE_BYTES];
@@ -390,8 +443,8 @@ void water_settings_render(const WaterSettings *s,uint16_t *frame)
     button(frame,371,80,87,52,"지우기",0x2249);
     char wave_hint[32];
     snprintf(wave_hint,sizeof wave_hint,"0~%d 정수",WATER_WAVE_MAX);
-    const char *hint=s->field==PARTICLES?"640~1200 정수":s->field==VISCOSITY?"0~7 사이 숫자":
-        s->field==WAVE?wave_hint:"한글 / 영문 / 숫자";
+    const char *hint=s->field==PARTICLES?"640~1200 정수":s->field==VISCOSITY?"0~10 사이 숫자":
+        s->field==WAVE?wave_hint:s->field==REGION?"국내 도시명 입력 후 적용 / 동탄 지원":"한글 / 영문 / 숫자 / 기호";
     label(frame,22,145,435,s->error?s->error:hint,19,s->error?0xfbe0:0x9dfb,false);
     for(int i=0;i<40;++i){
         const unsigned cp=keyboard_key(s,i);
@@ -401,9 +454,11 @@ void water_settings_render(const WaterSettings *s,uint16_t *frame)
         button(frame,16+i%10*45,201+i/10*52,42,47,text,0x2249);
     }
     if(s->field>=MESSAGE_1){
-        const char *mode=s->keyboard==2?"한글":s->keyboard==1?"ABC":"abc";
+        const int language=s->keyboard%3;
+        const char *mode=language==2?"한글":language==1?"ABC":"abc";
         button(frame,14,421,90,44,mode,0x2249);
-        button(frame,113,421,148,44,"띄어쓰기",0x2249);
+        button(frame,113,421,64,44,s->keyboard>=3?"문자":"기호",0x2249);
+        button(frame,185,421,76,44,"공백",0x2249);
     }
     button(frame,272,421,70,44,"삭제",0x2249);
     button(frame,351,421,109,44,"적용",0x249f);

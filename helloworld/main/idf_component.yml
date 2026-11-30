@@ -1,5 +1,5 @@
 dependencies:
   idf: ">=6.2"
   esp-mosaico-bsp:
-    override_path: "C:/dev/esp-mosaico/esp-mosaico-bsp/components/esp-mosaico-bsp"
+    override_path: "${ESP_MOSAICO_BSP_PATH}"
   espressif/esp-gsp: "==1.5.1"
