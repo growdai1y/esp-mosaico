@@ -95,12 +95,12 @@ void water_physics_init(WaterPhysics *s)
     }
     const float widths[WATER_BODIES]=WATER_BODY_WIDTHS;
     const float densities[WATER_BODIES]={0.50f,1.0f,1.35f};
-    const float initial_x[WATER_BODIES]={240,116,364};
-    const float initial_y[WATER_BODIES]={121,177,177};
+    const float x[WATER_BODIES]={240,116,364};
+    const float y[WATER_BODIES]={121,177,177};
+    const float vx[WATER_BODIES]={0,-12,18};
     for(int i=0;i<WATER_BODIES;++i){
-        WaterBody *b=&s->bodies[i];b->half_width=widths[i]/2;b->half_height=WATER_BODY_HEIGHT/2;
-        b->relative_density=densities[i];
-        b->x=initial_x[i];b->y=initial_y[i];b->vx=i==0?0:i==1?-12:18;
+        s->bodies[i]=(WaterBody){.x=x[i],.y=y[i],.vx=vx[i],.half_width=widths[i]/2,
+                                 .half_height=WATER_BODY_HEIGHT/2,.relative_density=densities[i]};
     }
     surface(s,0);grid(s);
     s->caption_waterline=water_height(s,s->bodies[0].x);
@@ -138,28 +138,86 @@ float water_body_overlap(const WaterBody *a,const WaterBody *b)
 {
     float nx=0,ny=0;return contact(a,b,&nx,&ny);
 }
-static void resolve_bodies(WaterPhysics *s)
+
+typedef struct { float x,y; } ContactPoint;
+
+static ContactPoint body_center(const WaterBody *b)
+{
+    return (ContactPoint){b->x+b->half_height*sinf(b->angle),b->y-b->half_height*cosf(b->angle)};
+}
+
+/* Project the leading edge onto the tangent. An oblique edge reduces to its
+   leading corner, while parallel faces share the middle of their overlap. */
+static void support_edge(const WaterBody *b,float nx,float ny,float side,
+                         float *plane,float *lo,float *hi)
+{
+    const ContactPoint c=body_center(b);
+    const float cs=cosf(b->angle),sn=sinf(b->angle);
+    const float u=nx*cs+ny*sn,v=-nx*sn+ny*cs;
+    const float tx=-ny*cs+nx*sn,ty=ny*sn+nx*cs;
+    const float ux=fabsf(u)<0.005f?0:copysignf(b->half_width,side*u);
+    const float vy=fabsf(v)<0.005f?0:copysignf(b->half_height,side*v);
+    const float tangent=-ny*c.x+nx*c.y+tx*ux+ty*vy;
+    const float range=(ux==0?fabsf(tx)*b->half_width:0)+(vy==0?fabsf(ty)*b->half_height:0);
+    *plane=nx*c.x+ny*c.y+side*(fabsf(u)*b->half_width+fabsf(v)*b->half_height);
+    *lo=tangent-range;*hi=tangent+range;
+}
+
+static void apply_contact(WaterBody *a,WaterBody *b,float nx,float ny,float ia,float ib)
+{
+    float an,al,ah,bn,bl,bh;
+    support_edge(a,nx,ny,1,&an,&al,&ah);
+    support_edge(b,nx,ny,-1,&bn,&bl,&bh);
+    const float tangent=(fmaxf(al,bl)+fminf(ah,bh))*0.5f;
+    const float plane=(an+bn)*0.5f;
+    const ContactPoint point={nx*plane-ny*tangent,ny*plane+nx*tangent};
+    const ContactPoint ca=body_center(a),cb=body_center(b);
+    const ContactPoint ra={point.x-ca.x,point.y-ca.y},rb={point.x-cb.x,point.y-cb.y};
+    const float normal_a=ra.x*ny-ra.y*nx,normal_b=rb.x*ny-rb.y*nx;
+    const float ii_a=3*ia/(a->half_width*a->half_width+a->half_height*a->half_height);
+    const float ii_b=3*ib/(b->half_width*b->half_width+b->half_height*b->half_height);
+    const float closing=(b->vx-a->vx)*nx+(b->vy-a->vy)*ny+
+                        b->angular_velocity*normal_b-a->angular_velocity*normal_a;
+    if(closing>=0)return;
+    const float restitution=closing<-35?0.58f:0;
+    const float normal=-(1+restitution)*closing/
+        (ia+ib+normal_a*normal_a*ii_a+normal_b*normal_b*ii_b);
+    const float tangent_a=ra.x*nx+ra.y*ny,tangent_b=rb.x*nx+rb.y*ny;
+    const float slide=(b->vy-a->vy)*nx-(b->vx-a->vx)*ny+
+        (b->angular_velocity+normal*normal_b*ii_b)*tangent_b-
+        (a->angular_velocity-normal*normal_a*ii_a)*tangent_a;
+    const float friction=clamp(-slide/(ia+ib+tangent_a*tangent_a*ii_a+tangent_b*tangent_b*ii_b),
+                               -0.30f*normal,0.30f*normal);
+    const float ix=normal*nx-friction*ny,iy=normal*ny+friction*nx;
+    const float spin_a=(normal*normal_a+friction*tangent_a)*ii_a;
+    const float spin_b=(normal*normal_b+friction*tangent_b)*ii_b;
+    a->vx-=ix*ia;a->vy-=iy*ia;
+    b->vx+=ix*ib;b->vy+=iy*ib;
+    a->angular_velocity=clamp(a->angular_velocity-spin_a,-4,4);
+    b->angular_velocity=clamp(b->angular_velocity+spin_b,-4,4);
+    if(fabsf(spin_a)>0.028f||fabsf(normal_a)*normal*ii_a>0.008f)a->impact_time=0.60f;
+    if(fabsf(spin_b)>0.028f||fabsf(normal_b)*normal*ii_b>0.008f)b->impact_time=0.60f;
+}
+
+static void resolve_bodies(WaterBody bodies[WATER_BODIES])
 {
     /* Iteration also resolves chains against walls. Dragged bodies can be
        displaced when blocked, rather than crushing a neighbour into a wall. */
     for(int pass=0;pass<40;++pass){
         float largest=0;
         for(int i=0;i<WATER_BODIES;++i)for(int j=i+1;j<WATER_BODIES;++j){
-            WaterBody *a=&s->bodies[i],*b=&s->bodies[j];float nx=0,ny=0;
+            WaterBody *a=&bodies[i],*b=&bodies[j];float nx=0,ny=0;
             const float depth=contact(a,b,&nx,&ny);if(depth<=0)continue;
             largest=fmaxf(largest,depth);
-            const float ia=1/a->half_width,ib=1/b->half_width,total=ia+ib;
+            const float ia=1/(a->half_width*a->relative_density);
+            const float ib=1/(b->half_width*b->relative_density);
+            const float total=ia+ib;
+            apply_contact(a,b,nx,ny,ia,ib);
             const float correction=depth+0.02f;
             a->x-=nx*correction*ia/total;a->y-=ny*correction*ia/total;
             b->x+=nx*correction*ib/total;b->y+=ny*correction*ib/total;
-            const float closing=(b->vx-a->vx)*nx+(b->vy-a->vy)*ny;
-            if(closing<0){
-                const float impulse=-(1.0f+0.65f)*closing/total;
-                a->vx-=impulse*ia*nx;a->vy-=impulse*ia*ny;
-                b->vx+=impulse*ib*nx;b->vy+=impulse*ib*ny;
-            }
         }
-        for(int i=0;i<WATER_BODIES;++i)confine(&s->bodies[i]);
+        for(int i=0;i<WATER_BODIES;++i)confine(&bodies[i]);
         if(largest<0.001f)break;
     }
 }
@@ -167,7 +225,38 @@ void water_physics_set_text_width(WaterPhysics *s,int index,int width)
 {
     s->bodies[index].half_width=width*0.5f;
     confine(&s->bodies[index]);
-    resolve_bodies(s);
+    resolve_bodies(s->bodies);
+}
+
+void water_physics_build_text_contact(const uint8_t *alpha,int width,int height,uint8_t *contact)
+{
+    /* One byte stores the local displacement to the nearest clear pixel. */
+    enum { SEARCH=7, SOLID_ALPHA=170 };
+    for(int y=0;y<height;++y)for(int x=0;x<width;++x){
+        const int index=y*width+x;
+        if(alpha[index]<SOLID_ALPHA){
+            contact[index]=0;
+            continue;
+        }
+        int best_x=0,best_y=-SEARCH,best_distance=SEARCH*SEARCH+1;
+        for(int dy=-SEARCH;dy<=SEARCH;++dy)for(int dx=-SEARCH;dx<=SEARCH;++dx){
+            const int d2=dx*dx+dy*dy;
+            if(d2>=best_distance)continue;
+            const int u=x+dx,v=y+dy;
+            if(u>=0&&u<width&&v>=0&&v<height&&alpha[v*width+u]>=SOLID_ALPHA)continue;
+            best_distance=d2;
+            best_x=dx;
+            best_y=dy;
+        }
+        contact[index]=(uint8_t)(((best_x+8)<<4)|(best_y+8));
+    }
+}
+
+void water_physics_set_text_contact(WaterPhysics *s,int index,const uint8_t *contact,int width,int height)
+{
+    s->ink[index].contact=contact;
+    s->ink[index].width=width;
+    s->ink[index].height=height;
 }
 int water_physics_grab(WaterPhysics *s,float x,float y)
 {
@@ -177,7 +266,9 @@ int water_physics_grab(WaterPhysics *s,float x,float y)
         if(fabsf(lx)>b->half_width||ly<-2*b->half_height||ly>0)continue;
         s->dragging=i+1;water_physics_stop_attract(s);
         if(i==0)s->caption_afloat=0;
-        s->grab_dx=b->x-x;s->grab_dy=b->y-y;
+        s->grab_x=x;s->grab_y=y;
+        s->grab_local_x=lx;s->grab_local_y=ly+b->half_height;
+        b->rotating_drop=0;
         b->vx=b->vy=b->angular_velocity=0;b->contacts=0;return 1;
     }
     return 0;
@@ -186,19 +277,32 @@ void water_physics_drag(WaterPhysics *s,float x,float y)
 {
     if(!s->dragging)return;
     WaterBody *b=&s->bodies[s->dragging-1];
-    const float tx=clamp(x+s->grab_dx,1,479),ty=clamp(y+s->grab_dy,1,478);
+    x=clamp(x,1,479);y=clamp(y,1,478);
+    const float cs=cosf(b->angle),sn=sinf(b->angle);
+    const float grip_x=s->grab_local_x*cs-s->grab_local_y*sn;
+    const float grip_y=s->grab_local_x*sn+s->grab_local_y*cs;
+    const float inertia=(b->half_width*b->half_width+b->half_height*b->half_height)/3+
+        grip_x*grip_x+grip_y*grip_y;
+    const float spin=(grip_x*(y-s->grab_y)-grip_y*(x-s->grab_x))/inertia;
+    b->angular_velocity=clamp(b->angular_velocity+0.8f*spin,-4,4);
+    s->grab_x=x;s->grab_y=y;
+    const float tx=x-grip_x-b->half_height*sn,ty=y-grip_y+b->half_height*cs;
     const float dx=tx-b->x,dy=ty-b->y;
     const int steps=(int)ceilf(fmaxf(fabsf(dx),fabsf(dy))/4)+1;
     /* Subdivide large pointer jumps to avoid tunnelling through other text. */
     for(int i=0;i<steps;++i){
         b->vx=clamp(dx*12,-300,300);b->vy=clamp(dy*12,-300,300);
-        b->x+=dx/steps;b->y+=dy/steps;confine(b);resolve_bodies(s);
+        b->x+=dx/steps;b->y+=dy/steps;confine(b);resolve_bodies(s->bodies);
     }
-    b->vx=b->vy=b->angular_velocity=0;
+    b->vx=b->vy=0;
 }
 void water_physics_release(WaterPhysics *s)
 {
-    if(s->dragging){WaterBody *b=&s->bodies[s->dragging-1];b->vx=b->vy=b->angular_velocity=0;}
+    if(s->dragging){
+        WaterBody *b=&s->bodies[s->dragging-1];
+        b->vx=b->vy=0;
+        b->rotating_drop=fabsf(b->angular_velocity)>0.02f||fabsf(b->angle)>0.035f;
+    }
     s->dragging=0;
 }
 static void start_trail(WaterPhysics *s,float x,float y)
@@ -359,13 +463,13 @@ void water_physics_set_particle_count(WaterPhysics *s,int count)
     s->inverse_radius=sqrtf(s->count/2048.0f)/RADIUS;
     water_physics_separate_particles(s);
 }
-static void particle_step(WaterPhysics *s,float dt)
+static void particle_step(WaterPhysics *s,float dt,float gx,float gy,bool tilted)
 {
     const float inverse_radius=s->inverse_radius;
     const float radius_squared=1/(inverse_radius*inverse_radius);
     const float follow=s->attracting?1-expf(-6.5f*dt):0;
     const float inverse_dt=1/dt;
-    const float force=85*sqrtf(s->energy);
+    const float force=tilted?0:85*sqrtf(s->energy);
     const float left=sinf(s->time*1.53f)+0.30f*sinf(s->time*0.53f);
     const float right=sinf(s->time*1.17f+2.1f);
     const float drag=expf(-0.025f*dt);
@@ -395,8 +499,8 @@ static void particle_step(WaterPhysics *s,float dt)
             }
             p->vx+=(tx-p->vx)*follow;p->vy+=(ty-p->vy)*follow;
         }else{
-            p->vx=(p->vx+force*(left*lw-right*rw)*dt)*drag;
-            p->vy=(p->vy+(360-force*0.08f*(left*lw+right*rw))*dt)*drag;
+            p->vx=(p->vx+(gx+force*(left*lw-right*rw))*dt)*drag;
+            p->vy=(p->vy+(gy-force*0.08f*(left*lw+right*rw))*dt)*drag;
         }
         p->x+=p->vx*dt;p->y+=p->vy*dt;particle_bounds(p);
     }
@@ -438,22 +542,38 @@ static void particle_step(WaterPhysics *s,float dt)
             }
         }
     }
-    float sn[WATER_BODIES],cs[WATER_BODIES];
-    for(int b=0;b<WATER_BODIES;++b){sn[b]=sinf(s->bodies[b].angle);cs[b]=cosf(s->bodies[b].angle);}
+    struct {float sn,cs,x,y,ex,ey;} poses[WATER_BODIES];
+    for(int j=0;j<WATER_BODIES;++j){
+        const WaterBody *b=&s->bodies[j];
+        const float sn=sinf(b->angle),cs=cosf(b->angle);
+        const float hw=s->ink[j].width*0.5f,hh=s->ink[j].height*0.5f;
+        poses[j].sn=sn;poses[j].cs=cs;
+        poses[j].x=b->x+b->half_height*sn;
+        poses[j].y=b->y-b->half_height*cs;
+        poses[j].ex=hw*fabsf(cs)+hh*fabsf(sn);
+        poses[j].ey=hw*fabsf(sn)+hh*fabsf(cs);
+    }
     for(int i=0;i<s->count;++i){
         WaterParticle *p=&s->particles[i];
+        if(p->wake>0)p->wake=fmaxf(0,p->wake-2.6f*dt);
         for(int j=0;j<WATER_BODIES;++j){
+            if(!s->ink[j].contact)continue;
             const WaterBody *b=&s->bodies[j];
-            const float dx=p->x-b->x,dy=p->y-b->y,lx=dx*cs[j]+dy*sn[j],ly=-dx*sn[j]+dy*cs[j];
-            const float side=b->half_width+2-fabsf(lx),top=ly+2*b->half_height+2;
-            /* Let the free surface pass through the floating caption's lower half. */
-            const float bottom=(j==0?-b->half_height:3)-ly;
-            if(side>0&&top>0&&bottom>0){
-                float mx=0,my=0;const float max_move=70*dt;
-                if(side<fminf(top,bottom))mx=copysignf(fminf(side*0.25f,max_move),lx);
-                else my=top<bottom?-fminf(top*0.25f,max_move):fminf(bottom*0.25f,max_move);
-                p->x+=mx*cs[j]-my*sn[j];p->y+=mx*sn[j]+my*cs[j];
-            }
+            const int width=s->ink[j].width,height=s->ink[j].height;
+            const float dx=p->x-poses[j].x,dy=p->y-poses[j].y;
+            if(fabsf(dx)>poses[j].ex||fabsf(dy)>poses[j].ey)continue;
+            const float sn=poses[j].sn,cs=poses[j].cs;
+            const float u=dx*cs+dy*sn+width*0.5f;
+            const float v=-dx*sn+dy*cs+height*0.5f;
+            if(u<0||u>=width||v<0||v>=height)continue;
+            const uint8_t contact=s->ink[j].contact[(int)v*width+(int)u];
+            if(!contact)continue;
+            const float mx=(int)(contact>>4)-8,my=(int)(contact&15)-8;
+            const float scale=fminf(1,155*dt/sqrtf(mx*mx+my*my));
+            p->x+=(mx*cs-my*sn)*scale;
+            p->y+=(mx*sn+my*cs)*scale;
+            const float speed=fabsf(p->vx-b->vx)+fabsf(p->vy-b->vy);
+            p->wake=fmaxf(p->wake,clamp((speed-20)/105,0,1));
         }
         particle_bounds(p);
     }
@@ -462,12 +582,40 @@ static void particle_step(WaterPhysics *s,float dt)
         WaterParticle *p=&s->particles[i];
         p->vx=clamp((p->x-p->ox)*inverse_dt,-450,450);p->vy=clamp((p->y-p->oy)*inverse_dt,-450,450);
     }
-    surface(s,dt);
+    if(!tilted)surface(s,dt);
 }
+static void integrate_body(WaterBody *b,float dt,float angle_limit)
+{
+    const float previous=b->angle;
+    b->angle+=b->angular_velocity*dt;
+    if(fabsf(b->angle)>angle_limit){b->angle=copysignf(angle_limit,b->angle);b->angular_velocity=0;}
+    b->x+=b->vx*dt+b->half_height*(sinf(previous)-sinf(b->angle));
+    b->y+=b->vy*dt+b->half_height*(cosf(b->angle)-cosf(previous));
+    confine(b);
+}
+
 static void body_step(WaterPhysics *s,int index,float dt)
 {
     WaterBody *b=&s->bodies[index];
-    if(s->dragging==index+1){b->contacts=0;return;}
+    if(s->dragging==index+1){
+        /* While held, gravity acts at the centre about the off-centre grip. */
+        const float sn=sinf(b->angle),cs=cosf(b->angle);
+        const float arm=s->grab_local_x*cs-s->grab_local_y*sn;
+        const float grip2=s->grab_local_x*s->grab_local_x+s->grab_local_y*s->grab_local_y;
+        const float inertia=(b->half_width*b->half_width+b->half_height*b->half_height)/3+grip2;
+        const float wet=clamp((b->y-water_height(s,b->x))/(2*b->half_height),0,1);
+        const float gravity=150*(1-wet/b->relative_density);
+        b->angular_velocity+=(-gravity*arm/inertia-(2+4*wet)*b->angular_velocity)*dt;
+        const float next=b->angle+b->angular_velocity*dt;
+        b->angle=clamp(next,-1.05f,1.05f);
+        if(next!=b->angle)b->angular_velocity=0;
+        const float ds=sinf(b->angle)-sn,dc=cosf(b->angle)-cs;
+        b->x-=s->grab_local_x*dc-(s->grab_local_y-b->half_height)*ds;
+        b->y-=s->grab_local_x*ds+(s->grab_local_y-b->half_height)*dc;
+        confine(b);
+        b->contacts=0;
+        return;
+    }
     float ax=0,ay=150,torque=0,submerged=0;b->contacts=0;
     const float cs=cosf(b->angle),sn=sinf(b->angle);
     const float lift_per_sample=150/(13*b->relative_density);
@@ -537,15 +685,52 @@ static void body_step(WaterPhysics *s,int index,float dt)
     const float sway=42*sqrtf(s->energy/10)*sinf(s->time*1.55f+0.9f*index);
     const float target_vx=clamp(current*0.75f+sway,-105,105);
     ax+=(target_vx-b->vx)*2.4f*coupling-b->vx*0.03f;
-    /* Only the surface caption tilts with the wave. The others level out. */
-    torque+=(target_angle-b->angle)*85-b->angular_velocity*(16+4*submerged);
+    /* After a contact, ease from a weak righting moment back to the usual
+       buoyancy pose. Submersion damps the residual rotation. */
+    if(b->rotating_drop&&submerged>0.08f){
+        b->rotating_drop=0;
+        b->impact_time=fmaxf(b->impact_time,0.60f);
+    }
+    const float impact=clamp(b->impact_time/0.30f,0,1);
+    if(b->rotating_drop)torque-=0.4f*b->angular_velocity;
+    else torque+=(target_angle-b->angle)*(85-77*impact)-
+             b->angular_velocity*(16-13.5f*impact+4*submerged);
+    b->impact_time=fmaxf(0,b->impact_time-dt);
     b->vx+=ax*dt;b->vy+=ay*dt;b->angular_velocity+=torque*dt;
     if(index==0&&s->caption_afloat)b->vy=clamp(b->vy,-108,108);
-    b->x+=b->vx*dt;b->y+=b->vy*dt;b->angle+=b->angular_velocity*dt;
-    if(fabsf(b->angle)>angle_limit){b->angle=copysignf(angle_limit,b->angle);b->angular_velocity=0;}
-    confine(b);
+    if(impact>0||b->rotating_drop||fabsf(b->angle)>angle_limit)angle_limit=1.05f;
+    integrate_body(b,dt,angle_limit);
 }
-void water_physics_step(WaterPhysics *s,float seconds,float strength)
+
+static void tilted_body_step(WaterPhysics *s,WaterBody *b,float dt,float gx,float gy)
+{
+    /* Estimate immersion using the fluid beside the moving caption. During
+       the flip the water has an arbitrary gravity direction. */
+    const ContactPoint center=body_center(b);
+    const float sn=sinf(b->angle),cs=cosf(b->angle);
+    const float hw=b->half_width+12,hh=b->half_height+20;
+    float count=0,flow_x=0,flow_y=0,offset_x=0,offset_y=0;
+    for(int i=0;i<s->count;++i){
+        const WaterParticle *p=&s->particles[i];
+        const float dx=p->x-center.x,dy=p->y-center.y;
+        if(fabsf(dx)>hw+hh||fabsf(dy)>hw+hh)continue;
+        if(fabsf(dx*cs+dy*sn)>hw||fabsf(-dx*sn+dy*cs)>hh)continue;
+        count+=1;
+        flow_x+=p->vx;flow_y+=p->vy;offset_x+=dx;offset_y+=dy;
+    }
+    const float wet=count/fmaxf(1,4*hw*hh*s->count/(480*290.0f));
+    const float displaced=fminf(1,wet);
+    const float lift=0.44f*displaced/b->relative_density;
+    const float flow=1/fmaxf(1,count);
+    b->vx=clamp(b->vx+dt*(gx*(0.44f-lift)+(flow_x*flow-b->vx)*2.8f*displaced),-390,390);
+    b->vy=clamp(b->vy+dt*(gy*(0.44f-lift)+(flow_y*flow-b->vy)*2.8f*displaced),-390,390);
+    const float inertia=(b->half_width*b->half_width+b->half_height*b->half_height)/3;
+    const float torque=(offset_y*gx-offset_x*gy)*lift*flow/inertia;
+    b->angular_velocity=clamp(b->angular_velocity+dt*(torque-3*b->angular_velocity-1.8f*b->angle),-4,4);
+    integrate_body(b,dt,1.05f);
+}
+
+static void advance(WaterPhysics *s,float seconds,float strength,float gx,float gy,bool tilted)
 {
     strength=clamp(strength,0,WATER_WAVE_MAX);
     if(s->attracting&&seconds>0.000001f)update_stir_velocity(s,seconds);
@@ -556,8 +741,35 @@ void water_physics_step(WaterPhysics *s,float seconds,float strength)
         s->phase+=dt;s->time+=dt;
         s->pressure_scale=fminf(1,s->pressure_scale+dt*0.8f);
         if(s->attracting)record_trail(s,dt);
-        particle_step(s,dt);
-        for(int i=0;i<WATER_BODIES;++i)body_step(s,i,dt);
-        resolve_bodies(s);seconds-=dt;
+        particle_step(s,dt,gx,gy,tilted);
+        for(int i=0;i<WATER_BODIES;++i){
+            if(tilted)tilted_body_step(s,&s->bodies[i],dt,gx,gy);
+            else body_step(s,i,dt);
+        }
+        resolve_bodies(s->bodies);
+        seconds-=dt;
+    }
+}
+
+void water_physics_step(WaterPhysics *s,float seconds,float strength)
+{
+    advance(s,seconds,strength,0,360,false);
+}
+
+void water_physics_step_tilt(WaterPhysics *s,float seconds,float gx,float gy)
+{
+    advance(s,seconds,0,gx,gy,true);
+}
+
+void water_physics_end_tilt(WaterPhysics *s)
+{
+    /* Rebuild the upright water line before deciding whether a caption is wet. */
+    surface(s,0);
+    memset(s->surface_velocity,0,sizeof s->surface_velocity);
+    s->caption_afloat=0;
+    s->caption_waterline=water_height(s,s->bodies[0].x);
+    for(int i=0;i<WATER_BODIES;++i){
+        WaterBody *b=&s->bodies[i];
+        b->rotating_drop=fabsf(b->angular_velocity)>0.02f||fabsf(b->angle)>0.035f;
     }
 }

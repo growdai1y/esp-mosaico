@@ -1,5 +1,5 @@
 idf_component_register(
-    SRCS "app_main.c" "board_display.c" "water_ui.c" "water_settings.c" "water_physics.c"
+    SRCS "app_main.c" "board_display.c" "water_ui.c" "water_settings.c" "water_physics.c" "water_reset.c"
     INCLUDE_DIRS "."
     PRIV_REQUIRES esp-mosaico-bsp esp-gsp esp_lcd esp_display_present log esp_timer
 )

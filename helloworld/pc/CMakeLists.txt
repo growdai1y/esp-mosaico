@@ -3,25 +3,28 @@ project(water_backend LANGUAGES C)
 if(NOT ESP_GSP_COMPONENT_DIR)
     set(ESP_GSP_COMPONENT_DIR "${CMAKE_CURRENT_LIST_DIR}/../managed_components/espressif__esp-gsp")
 endif()
-add_executable(water_physics_check ../tools/check_water_physics.c ../main/water_physics.c)
+set(WATER_GENERATED_UI "${CMAKE_CURRENT_LIST_DIR}/../build-preview/generated-ui")
+set(WATER_GLYPH_PATH "${WATER_GENERATED_UI}/water_glyphs.bin")
+add_executable(water_physics_check ../tools/check_water_physics.c ../main/water_physics.c ../main/water_settings.c ../main/water_reset.c)
 set_target_properties(water_physics_check PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/checks")
-target_include_directories(water_physics_check PRIVATE ../main)
+target_include_directories(water_physics_check PRIVATE ../main "${WATER_GENERATED_UI}")
+target_compile_definitions(water_physics_check PRIVATE WATER_GLYPH_PATH="${WATER_GLYPH_PATH}")
 if(MSVC)
-    target_compile_options(water_physics_check PRIVATE /UNDEBUG)
+    target_compile_options(water_physics_check PRIVATE /UNDEBUG /utf-8)
 else()
     target_compile_options(water_physics_check PRIVATE -UNDEBUG)
     target_link_libraries(water_physics_check PRIVATE m)
 endif()
 add_subdirectory("${ESP_GSP_COMPONENT_DIR}/tools/sim_bridge" sim_bridge)
 gsp_add_backend(water_backend
-    SOURCES ../main/water_ui.c ../main/water_settings.c ../main/water_physics.c platform_pc.c
-    INCLUDE_DIRECTORIES ../main "${CMAKE_CURRENT_LIST_DIR}/../build-preview/generated-ui"
+    SOURCES ../main/water_ui.c ../main/water_settings.c ../main/water_physics.c ../main/water_reset.c platform_pc.c
+    INCLUDE_DIRECTORIES ../main "${WATER_GENERATED_UI}"
     SCENES ../build-preview/generated-ui/main.json)
 if(NOT MSVC)
     target_link_libraries(water_backend PRIVATE m)
 endif()
 
-target_compile_definitions(water_backend PRIVATE WATER_GLYPH_PATH="${CMAKE_CURRENT_LIST_DIR}/../build-preview/generated-ui/water_glyphs.bin")
+target_compile_definitions(water_backend PRIVATE WATER_GLYPH_PATH="${WATER_GLYPH_PATH}")
 
 if(MSVC)
     target_compile_options(water_backend PRIVATE /utf-8)

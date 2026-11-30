@@ -1,5 +1,5 @@
 #include "water_ui.h"
-#include "water_physics.h"
+#include "water_reset.h"
 #define GSP_BUNDLE_ENABLE_RAW_IDS 1
 #include "bundle_gsp.h"
 #include <math.h>
@@ -24,18 +24,11 @@
 static void *timer;
 static WaterPhysics physics;
 static uint16_t *frame;
-static struct {float x,y,density;} view[WATER_PARTICLES];
+static struct {float x,y,density,wake;} view[WATER_PARTICLES];
 static WaterSettings settings;
 static WaterText messages[WATER_BODIES];
 static bool pointer_pressed;
-enum { RESET_TEXT_MS=650, RESET_RELEASE_MS=420 };
-static struct {
-    bool active,releasing;
-    uint64_t start_ms,last_ms,release_ms;
-    float time;
-    struct {float x,y,vx,vy,corner_x,corner_y;} particles[WATER_PARTICLES];
-    WaterBody bodies[WATER_BODIES];
-} reset_transition;
+static WaterReset reset_transition;
 
 static uint64_t animation_clock_ms(void)
 {
@@ -44,6 +37,19 @@ static uint64_t animation_clock_ms(void)
 #else
     return gsp_sim_bridge_time_ms();
 #endif
+}
+
+static void configure_caption(int index)
+{
+    const WaterText *text=&messages[index];
+    water_physics_set_text_width(&physics,index,text->width+6);
+    water_physics_set_text_contact(&physics,index,text->contact,text->width,WATER_TEXT_HEIGHT);
+}
+
+static void advance_animation(float elapsed)
+{
+    if(reset_transition.active)water_reset_step(&reset_transition,&physics,elapsed);
+    else water_physics_step(&physics,elapsed,(float)settings.wave);
 }
 #ifdef ESP_PLATFORM
 static SemaphoreHandle_t physics_mutex;
@@ -56,7 +62,7 @@ static void physics_worker(void *ctx)
     unsigned frames=0;int64_t total=0,peak=0;
     for(;;){
         const int64_t begin=esp_timer_get_time();lock();
-        if(!settings.open&&!reset_transition.active)water_physics_step(&physics,1.0f/60,(float)settings.wave);
+        if(!settings.open)advance_animation(1.0f/60);
         const int count=physics.count;unlock();
         const int64_t cost=esp_timer_get_time()-begin;total+=cost;if(cost>peak)peak=cost;
         if(++frames==300){
@@ -80,117 +86,16 @@ static void reset_animation(void)
     physics.energy=(float)settings.wave;
     physics.damping=settings.viscosity;
     water_physics_set_particle_count(&physics,settings.particles);
-    for(int i=0;i<WATER_BODIES;++i)
-        water_physics_set_text_width(&physics,i,messages[i].width+6);
+    for(int i=0;i<WATER_BODIES;++i)configure_caption(i);
 #ifndef ESP_PLATFORM
     last_tick_ms=0;
 #endif
 }
-static void begin_reset_transition(void)
-{
-    reset_transition.start_ms=reset_transition.last_ms=animation_clock_ms();
-    reset_transition.releasing=false;
-    reset_transition.time=physics.time;
-    memcpy(reset_transition.bodies,physics.bodies,sizeof reset_transition.bodies);
-    for(int i=0;i<physics.count;++i){
-        reset_transition.particles[i].x=physics.particles[i].x;
-        reset_transition.particles[i].y=physics.particles[i].y;
-        reset_transition.particles[i].vx=physics.particles[i].vx;
-        reset_transition.particles[i].vy=physics.particles[i].vy;
-    }
-    reset_animation();
-    for(int i=0;i<physics.count;++i){
-        /* Each particle is drawn to its nearest lower corner. */
-        const bool left=reset_transition.particles[i].x<WIDTH/2;
-        const float center_x=left?WATER_RESET_X+16:WATER_GEAR_X-16;
-        const uint32_t pattern=2654435761u*(uint32_t)(i+1);
-        const float angle=(pattern>>16)*(6.2831853f/65536);
-        const float radius=sqrtf((pattern&65535)/65535.0f);
-        const float dx=cosf(angle)*radius,dy=sinf(angle)*radius;
-        reset_transition.particles[i].corner_x=center_x+dx*24;
-        reset_transition.particles[i].corner_y=WATER_ACTION_Y-11+dy*25;
-    }
-    reset_transition.active=true;
-}
-
-static float interpolate(float from,float to,float t){return from+(to-from)*t;}
-static float ease_reset(float t)
-{
-    t=fmaxf(0,fminf(1,t));
-    return t*t*(3-2*t);
-}
-
-static void move_reset_particles(uint64_t now)
-{
-    float remaining=fminf(0.05f,(now-reset_transition.last_ms)/1000.0f);
-    reset_transition.last_ms=now;
-    while(remaining>0.00001f){
-        const float dt=fminf(remaining,1.0f/120);
-        remaining-=dt;
-        for(int i=0;i<physics.count;++i){
-            float vx=reset_transition.particles[i].vx;
-            float vy=reset_transition.particles[i].vy;
-            if(reset_transition.releasing){
-                vy+=710*dt;
-            }else{
-                const float dx=reset_transition.particles[i].corner_x-reset_transition.particles[i].x;
-                const float dy=reset_transition.particles[i].corner_y-reset_transition.particles[i].y;
-                const float d2=dx*dx+dy*dy;
-                /* Near particles respond first. Distant ones pick up speed as they approach. */
-                const float falloff=0.40f+0.60f*10000/(d2+10000);
-                const float force=3800*falloff/sqrtf(d2+34*34);
-                const float drag=1/(1+dt*(d2<70*70?11:2));
-                vx=(vx+dx*force*dt)*drag;
-                vy=(vy+dy*force*dt)*drag;
-            }
-            const float speed2=vx*vx+vy*vy;
-            if(speed2>1050*1050){
-                const float scale=1050/sqrtf(speed2);
-                vx*=scale;vy*=scale;
-            }
-            const float x=reset_transition.particles[i].x+vx*dt;
-            const float y=reset_transition.particles[i].y+vy*dt;
-            reset_transition.particles[i].x=fmaxf(4,fminf(476,x));
-            reset_transition.particles[i].y=fmaxf(4,fminf(474,y));
-            const float bounce=reset_transition.releasing?-0.35f:0;
-            reset_transition.particles[i].vx=x==reset_transition.particles[i].x?vx:bounce*vx;
-            reset_transition.particles[i].vy=y==reset_transition.particles[i].y?vy:bounce*vy;
-        }
-    }
-    for(int i=0;i<physics.count;++i){
-        physics.particles[i].x=reset_transition.particles[i].x;
-        physics.particles[i].y=reset_transition.particles[i].y;
-    }
-    water_physics_separate_particles(&physics);
-    for(int i=0;i<physics.count;++i){
-        reset_transition.particles[i].x=physics.particles[i].x;
-        reset_transition.particles[i].y=physics.particles[i].y;
-    }
-}
-
-static void release_reset_particles(uint64_t now)
-{
-    move_reset_particles(now);
-    reset_transition.releasing=true;
-    reset_transition.release_ms=now;
-    for(int i=0;i<physics.count;++i){
-        const float dx=reset_transition.particles[i].corner_x-reset_transition.particles[i].x;
-        const float dy=reset_transition.particles[i].corner_y-reset_transition.particles[i].y;
-        const float near=1/(1+(dx*dx+dy*dy)/11000);
-        const float side=reset_transition.particles[i].corner_x<WIDTH/2?1:-1;
-        const uint32_t pattern=2246822519u*(uint32_t)(i+1);
-        const float spread_x=(pattern>>24)/255.0f,spread_y=((pattern>>8)&255)/255.0f;
-        /* Reverse the pull. Scatter in a fan rather than aiming at another point. */
-        reset_transition.particles[i].vx=side*(55+near*(90+255*spread_x));
-        reset_transition.particles[i].vy=-55-near*(105+260*spread_y);
-    }
-}
-
 static void on_pointer(esp_gsp_handle_t ui,int32_t x,int32_t y,bool pressed,void *ctx)
 {
     (void)ui;(void)ctx;lock();
     if(reset_transition.active){
-        if(!pressed&&!reset_transition.releasing)release_reset_particles(animation_clock_ms());
+        if(!pressed)water_reset_end(&reset_transition,&physics);
         pointer_pressed=pressed;
         unlock();
         return;
@@ -201,7 +106,7 @@ static void on_pointer(esp_gsp_handle_t ui,int32_t x,int32_t y,bool pressed,void
             water_physics_set_particle_count(&physics,settings.particles);
             for(int i=0;i<WATER_BODIES;++i){
                 water_text_rasterize(settings.messages[i],&messages[i]);
-                water_physics_set_text_width(&physics,i,messages[i].width+6);
+                configure_caption(i);
             }
         }
         pointer_pressed=pressed;
@@ -209,7 +114,7 @@ static void on_pointer(esp_gsp_handle_t ui,int32_t x,int32_t y,bool pressed,void
         return;
     }
     if(pressed&&!pointer_pressed&&water_reset_hit((int)x,(int)y)){
-        begin_reset_transition();
+        water_reset_begin(&reset_transition,&physics);
         pointer_pressed=true;
         unlock();
         return;
@@ -277,7 +182,9 @@ static void render(float time,int count)
         const int x=(int)(view[i].x+0.5f),cy=(int)(view[i].y+0.5f);
         const int cx=x>WIDTH-5?WIDTH-5:x;
         const unsigned green=view[i].density<1.0f?205:125;
-        const uint16_t core=rgb(30,green,255),edge=rgb(12,70,160);
+        const float wake=view[i].wake;
+        const uint16_t core=wake>0?rgb(30+(unsigned)(45*wake),green+(unsigned)((248-green)*wake),255):rgb(30,green,255);
+        const uint16_t edge=rgb(12,70,160);
         static const int span[]={0,2,3,3,4,3,3,2,0};
         static const int inner[]={-1,-1,1,2,2,2,1,-1,-1};
         for(int row=0;row<9;++row){
@@ -286,6 +193,7 @@ static void render(float time,int count)
         }
     }
 }
+
 static void draw(const esp_gsp_canvas_surface_t *surface,void *ctx)
 {
     (void)ctx;
@@ -315,44 +223,19 @@ static void tick(esp_gsp_handle_t ui,void *ctx)
         unlock();
         return;
     }
-    const bool returning=reset_transition.active;
-    const float t=returning?ease_reset((now-reset_transition.start_ms)/(float)RESET_TEXT_MS):1;
-    if(returning)move_reset_particles(now);
 #ifndef ESP_PLATFORM
-    if(!returning)water_physics_step(&physics,elapsed,(float)settings.wave);
+    advance_animation(elapsed);
 #endif
     WaterBody bodies[WATER_BODIES];
-    memcpy(bodies,physics.bodies,sizeof(bodies));
+    memcpy(bodies,physics.bodies,sizeof bodies);
     const int count=physics.count;
-    const float time=returning?interpolate(reset_transition.time,physics.time,t):physics.time;
+    const float time=physics.time;
     for(int i=0;i<count;++i){
-        view[i].x=physics.particles[i].x;
-        view[i].y=physics.particles[i].y;
-        view[i].density=physics.particles[i].density;
-        if(returning){
-            view[i].x=reset_transition.particles[i].x;
-            view[i].y=reset_transition.particles[i].y;
-        }
-    }
-    if(returning){
-        /* These are render poses. No body or particle collisions run during the return. */
-        for(int i=0;i<WATER_BODIES;++i){
-            bodies[i].x=interpolate(reset_transition.bodies[i].x,bodies[i].x,t);
-            bodies[i].y=interpolate(reset_transition.bodies[i].y,bodies[i].y,t);
-            bodies[i].angle=interpolate(reset_transition.bodies[i].angle,bodies[i].angle,t);
-        }
-        if(t>=1&&reset_transition.releasing&&now-reset_transition.release_ms>=RESET_RELEASE_MS){
-            for(int i=0;i<count;++i){
-                WaterParticle *p=&physics.particles[i];
-                p->x=view[i].x;
-                p->y=view[i].y;
-                p->vx=fmaxf(-180,fminf(180,reset_transition.particles[i].vx));
-                p->vy=fmaxf(-180,fminf(180,reset_transition.particles[i].vy));
-            }
-            /* Restore pressure gradually as the burst disperses. */
-            physics.pressure_scale=0.03f;
-            reset_transition.active=false;
-        }
+        const WaterParticle *p=&physics.particles[i];
+        view[i].x=p->x;
+        view[i].y=p->y;
+        view[i].density=p->density;
+        view[i].wake=p->wake;
     }
     unlock();render(time,count);
     for(int i=0;i<WATER_BODIES;++i)draw_text(i,&bodies[i]);

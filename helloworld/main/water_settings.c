@@ -95,6 +95,7 @@ void water_text_rasterize(const char *text,WaterText *out)
             out->alpha[y*out->width+x]=(uint8_t)(85*shade(g,x*width/out->width-cursor,y));
         cursor=end;
     }
+    water_physics_build_text_contact(out->alpha,out->width,WATER_TEXT_HEIGHT,out->contact);
 }
 
 static const char *const labels[]={"파도 강도","점성","물 입자 수","첫 번째 문장","두 번째 문장","세 번째 문장"};
@@ -343,8 +344,8 @@ void water_reset_icon(uint16_t *frame)
     for(int y=-BUTTON_RADIUS;y<=BUTTON_RADIUS;++y)for(int x=-BUTTON_RADIUS;x<=BUTTON_RADIUS;++x){
         const int sq=x*x+y*y;
         if(sq>BUTTON_RADIUS*BUTTON_RADIUS)continue;
-        const bool arc=sq>=10*10&&sq<=13*13&&!(x<-5&&y<0);
-        const bool arrow=x>=-15&&x<=-5&&y>=-10&&y<=-3&&y+10>=abs(x+10);
+        const bool arc=sq>=10*10&&sq<=13*13&&!(x>5&&y<0);
+        const bool arrow=x>=5&&x<=15&&y>=-10&&y<=-3&&y+10>=abs(x-10);
         frame[(WATER_ACTION_Y+y)*SCREEN+WATER_RESET_X+x]=(arc||arrow)?0xffff:0x192a;
     }
 }

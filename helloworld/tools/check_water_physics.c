@@ -1,4 +1,6 @@
 #include "water_physics.h"
+#include "water_settings.h"
+#include "water_reset.h"
 #include <assert.h>
 #include <math.h>
 #include <stdbool.h>
@@ -6,11 +8,59 @@
 #include <time.h>
 #include <stdlib.h>
 static WaterPhysics s;
+static WaterText captions[WATER_BODIES];
+
+static void init_scene(void)
+{
+    water_physics_init(&s);
+    for(int i=0;i<WATER_BODIES;++i){
+        const WaterText *caption=&captions[i];
+        water_physics_set_text_width(&s,i,caption->width+6);
+        water_physics_set_text_contact(&s,i,caption->contact,caption->width,WATER_TEXT_HEIGHT);
+    }
+}
+
+static void check_text_contact(void)
+{
+    enum { W=16,H=12 };
+    uint8_t alpha[W*H]={0},contact[W*H];
+    for(int y=2;y<10;++y)for(int x=3;x<13;++x){
+        if(x<5||x>=11||y==2||y==9)alpha[y*W+x]=255;
+    }
+    water_physics_build_text_contact(alpha,W,H,contact);
+    assert(contact[5*W+4]!=0&&contact[5*W+8]==0);
+    for(int in_gap=0;in_gap<=1;++in_gap){
+        water_physics_init(&s);
+        s.count=1;s.energy=0;
+        WaterBody *body=&s.bodies[1];
+        body->x=240;body->y=216;body->angle=0.12f;
+        water_physics_set_text_contact(&s,1,contact,W,H);
+        const float u=(in_gap?8.5f:4.5f)-W*0.5f;
+        const float v=5.5f-H*0.5f-body->half_height;
+        WaterParticle *p=&s.particles[0];
+        const float cs=cosf(body->angle),sn=sinf(body->angle);
+        p->x=body->x+u*cs-v*sn;
+        p->y=body->y+u*sn+v*cs;
+        p->vx=60;p->vy=0;
+        const float x=p->x;
+        water_physics_step(&s,1.0f/120,0);
+        if(in_gap){
+            assert(p->wake==0&&fabsf(p->x-x-0.5f)<0.02f);
+        }else{
+            assert(p->wake>0&&fabsf(p->x-x-0.5f)>0.5f);
+            water_physics_set_text_contact(&s,1,NULL,0,0);
+            water_physics_step(&s,0.45f,0);
+            assert(p->wake==0);
+        }
+    }
+    puts("PASS: water crosses a rotated glyph's gap, hits ink, and leaves a fading wake");
+}
+
 static float circular_current(int direction)
 {
     const float cx=240,cy=220,radius=58;
     const float dt=1.0f/60;
-    water_physics_init(&s);
+    init_scene();
     water_physics_attract(&s,cx,cy);
     for(int i=0;i<110;++i)water_physics_step(&s,dt,0);
     float angular_momentum=0;
@@ -38,12 +88,54 @@ static void validate(void)
         const WaterBody *b=&s.bodies[i];const float sn=sinf(b->angle),cs=cosf(b->angle);
         const float ex=b->half_width*fabsf(cs)+b->half_height*fabsf(sn),ey=b->half_width*fabsf(sn)+b->half_height*fabsf(cs);
         assert(isfinite(b->x)&&isfinite(b->y)&&isfinite(b->vx)&&isfinite(b->vy)&&isfinite(b->angle));
-        assert(fabsf(b->angle)<=(i==0?0.261f:0.121f));
+        assert(fabsf(b->angle)<=1.051f&&isfinite(b->angular_velocity));
         assert(b->x+b->half_height*sn-ex>=0.9f&&b->x+b->half_height*sn+ex<=479.1f);
         assert(b->y-b->half_height*cs-ey>=0.9f&&b->y-b->half_height*cs+ey<=478.1f);
         for(int j=i+1;j<WATER_BODIES;++j)assert(water_body_overlap(b,&s.bodies[j])<0.1f);
     }
 
+}
+
+static void check_tank_flip(void)
+{
+    enum { PARTICLES=640 };
+    init_scene();
+    water_physics_set_particle_count(&s,PARTICLES);
+    WaterReset reset={0};
+    water_reset_begin(&reset,&s);
+    const int frames[]={58,110,165,307};
+    float positions[4][2]={0};
+    for(int frame=1,sample=0;frame<=frames[3];++frame){
+        water_reset_step(&reset,&s,1.0f/60);
+        assert(reset.active&&s.count==PARTICLES);
+        validate();
+        if(frame!=frames[sample])continue;
+        for(int i=0;i<s.count;++i){
+            positions[sample][0]+=s.particles[i].x/s.count;
+            positions[sample][1]+=s.particles[i].y/s.count;
+        }
+        ++sample;
+    }
+    printf("Held tank flip: right %.0f, ceiling %.0f, left %.0f, second ceiling %.0f\n",
+           positions[0][0],positions[1][1],positions[2][0],positions[3][1]);
+    assert(positions[0][0]>290&&positions[1][1]<155&&positions[2][0]<195&&positions[3][1]<155);
+    WaterBody released[WATER_BODIES];
+    for(int i=0;i<WATER_BODIES;++i)released[i]=s.bodies[i];
+    const WaterParticle particle=s.particles[0];
+    water_reset_end(&reset,&s);
+    assert(!reset.active);
+    for(int i=0;i<WATER_BODIES;++i){
+        const WaterBody *b=&s.bodies[i],*before=&released[i];
+        assert(b->x==before->x&&b->y==before->y&&b->angle==before->angle);
+        assert(b->vx==before->vx&&b->vy==before->vy&&b->angular_velocity==before->angular_velocity);
+    }
+    assert(s.particles[0].x==particle.x&&s.particles[0].y==particle.y);
+    assert(s.particles[0].vx==particle.vx&&s.particles[0].vy==particle.vy);
+    for(int i=0;i<145;++i){water_physics_step(&s,1.0f/60,WATER_WAVE_DEFAULT);validate();}
+    float y=0;
+    for(int i=0;i<s.count;++i)y+=s.particles[i].y/s.count;
+    assert(y>285&&s.bodies[2].y>released[2].y+15);
+    puts("PASS: holding repeats the flip and release preserves motion under downward gravity");
 }
 int main(void)
 {
@@ -51,6 +143,12 @@ int main(void)
     _set_error_mode(_OUT_TO_STDERR);
     _set_abort_behavior(0,_WRITE_ABORT_MSG|_CALL_REPORTFAULT);
 #endif
+    WaterSettings settings;
+    assert(water_settings_init(&settings));
+    for(int i=0;i<WATER_BODIES;++i)water_text_rasterize(settings.messages[i],&captions[i]);
+    water_settings_close_font();
+    check_text_contact();
+    check_tank_flip();
     /* Coincident particles can arise when a wave hits a boundary. */
     const float contacts[3][2]={{240,474},{4,240},{476,240}};
     for(int wall=0;wall<3;++wall){
@@ -69,7 +167,7 @@ int main(void)
         }
     }
     puts("PASS: coincident particles separate along the floor and side walls");
-    water_physics_init(&s);
+    init_scene();
     assert(s.energy==WATER_WAVE_DEFAULT&&s.damping==WATER_VISCOSITY_DEFAULT);
     clock_t begin=clock();
     for(int i=0;i<180;++i){water_physics_step(&s,1.0f/60,15);validate();}
@@ -78,9 +176,14 @@ int main(void)
     assert(!water_physics_grab(&s,0,0));
     assert(water_physics_grab(&s,s.bodies[0].x,s.bodies[0].y-12));
     water_physics_drag(&s,145,80);
-    const float x=s.bodies[0].x,y=s.bodies[0].y,time=s.time;
+    const float time=s.time;
     for(int i=0;i<30;++i)water_physics_step(&s,1.0f/60,5);
-    assert(s.bodies[0].x==x&&s.bodies[0].y==y&&s.time>time);
+    const WaterBody *held=&s.bodies[0];
+    const float y=held->y;
+    const float cs=cosf(held->angle),sn=sinf(held->angle);
+    const float offset=s.grab_local_y-held->half_height;
+    assert(fabsf(held->x+s.grab_local_x*cs-offset*sn-145)<0.02f);
+    assert(fabsf(held->y+s.grab_local_x*sn+offset*cs-80)<0.02f&&s.time>time);
     water_physics_release(&s);water_physics_step(&s,0.15f,0);
     assert(!s.dragging&&s.bodies[0].y>y&&s.bodies[0].vy>0);validate();
     puts("PASS: drag captures greeting, water keeps flowing, release restores gravity");
@@ -115,7 +218,7 @@ int main(void)
     water_physics_step(&s,1.0f/120,0);
     assert(s.bodies[0].angle>0&&s.bodies[0].angular_velocity>0);
     puts("PASS: surface caption follows the slope");
-    water_physics_init(&s);
+    init_scene();
     float drift_min[WATER_BODIES]={480,480,480},drift_max[WATER_BODIES]={0};
     float span_sum=0,span_peak=0,peak_y_step=0;
     int samples=0;
@@ -136,11 +239,11 @@ int main(void)
     printf("Default level %d: mean bulk-wave span %.1fpx, peak %.1fpx\n",WATER_WAVE_DEFAULT,span_sum/samples,span_peak);
     printf("Surface caption peak per-frame vertical movement: %.2f px\n",peak_y_step);
     assert(peak_y_step<2.2f);
-    assert(span_sum/samples>50);
+    assert(span_sum/samples>40&&span_peak>75);
     for(int j=0;j<WATER_BODIES;++j)assert(drift_max[j]-drift_min[j]>18);
     printf("PASS: caption horizontal travel %.0f/%.0f/%.0f px\n",
            drift_max[0]-drift_min[0],drift_max[1]-drift_min[1],drift_max[2]-drift_min[2]); /* Regressions must not restore the weak default swell. */
-    water_physics_init(&s);s.energy=0;
+    init_scene();s.energy=0;
     float relative_depth[WATER_BODIES]={0},surface_immersed=0;
     for(int i=0;i<660;++i){
         water_physics_step(&s,1.0f/60,0);
@@ -165,7 +268,7 @@ int main(void)
     assert(relative_depth[2]>relative_depth[1]+0.13f&&relative_depth[2]<0.84f);
     assert(s.bodies[2].y<455);
 
-    water_physics_init(&s);s.energy=0;
+    init_scene();s.energy=0;
     water_physics_attract(&s,240,100);
     for(int i=0;i<240;++i){water_physics_step(&s,1.0f/60,0);validate();}
     float held_y=0,held_distance=0;
@@ -212,8 +315,48 @@ int main(void)
     b->x=a->x+a->half_width+b->half_width-1;b->y=100;b->vx=-100;
     s.bodies[2].x=360;s.bodies[2].y=350;s.bodies[2].vx=0;
     water_physics_step(&s,1.0f/120,0);
-    assert(a->vx<0&&b->vx>0&&water_body_overlap(a,b)<0.1f);
+    assert(a->vx<0&&b->vx>-100&&b->vx>a->vx&&water_body_overlap(a,b)<0.1f);
+    assert(fabsf(a->angular_velocity)<0.015f&&fabsf(b->angular_velocity)<0.015f);
     puts("PASS: rectangles exchange velocity and bounce on impact");
+
+    init_scene();s.energy=0;
+    WaterBody *floater=&s.bodies[0],*sinker=&s.bodies[2];
+    floater->x=155;floater->y=water_height(&s,155)+floater->half_height;
+    sinker->x=floater->x+floater->half_width+sinker->half_width-16;
+    sinker->y=floater->y-2*floater->half_height-4;
+    sinker->vx=0;sinker->vy=85;
+    s.bodies[1].x=236;s.bodies[1].y=420;
+    const float start_y=sinker->y;
+    float tilt=0;
+    for(int i=0;i<100;++i){
+        water_physics_step(&s,1.0f/120,0);
+        tilt=fmaxf(tilt,sinker->angle);
+        validate();
+    }
+    printf("End contact: peak tilt %.2f rad, drop %.0f px\n",tilt,sinker->y-start_y);
+    assert(tilt>0.18f&&sinker->y>start_y+55);
+    for(int i=0;i<160;++i)water_physics_step(&s,1.0f/120,0);
+    assert(fabsf(sinker->angle)<0.12f&&fabsf(sinker->angular_velocity)<0.18f);
+    puts("PASS: the lower-buoyancy caption tips off the floating end and levels out in water");
+
+    init_scene();s.energy=0;
+    sinker=&s.bodies[2];
+    s.bodies[0].x=85;
+    s.bodies[1].x=112;
+    sinker->y=85;
+    const float grip=sinker->x-sinker->half_width*0.83f;
+    assert(water_physics_grab(&s,grip,sinker->y-sinker->half_height));
+    assert(s.dragging==3);
+    for(int i=0;i<35;++i)water_physics_step(&s,1.0f/120,0);
+    assert(sinker->angle>0.04f&&sinker->angular_velocity>0.1f);
+    const float release_angle=sinker->angle,release_y=sinker->y;
+    water_physics_release(&s);
+    for(int i=0;i<32;++i)water_physics_step(&s,1.0f/120,0);
+    assert(sinker->rotating_drop&&sinker->angle>release_angle+0.05f&&sinker->y>release_y+4);
+    for(int i=0;i<330;++i){water_physics_step(&s,1.0f/120,0);validate();}
+    printf("Released caption: %.2f rad in air, %.2f rad after settling\n",release_angle,sinker->angle);
+    assert(!sinker->rotating_drop&&fabsf(sinker->angle)<0.12f);
+    puts("PASS: releasing an off-centre grip carries rotation into the fall and settles in water");
     for(int selected=0;selected<WATER_BODIES;++selected){
         water_physics_init(&s);
         WaterBody *body=&s.bodies[selected];

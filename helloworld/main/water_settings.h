@@ -12,6 +12,7 @@ enum { WATER_RESET_X=28, WATER_GEAR_X=451, WATER_ACTION_Y=449 };
 typedef struct {
     int width;
     uint8_t alpha[WATER_TEXT_WIDTH*WATER_TEXT_HEIGHT];
+    uint8_t contact[WATER_TEXT_WIDTH*WATER_TEXT_HEIGHT];
 } WaterText;
 
 typedef struct {
