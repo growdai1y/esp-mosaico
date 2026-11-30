@@ -24,7 +24,7 @@ static EventGroupHandle_t events;
 static TaskHandle_t task;
 static esp_netif_t *station;
 static esp_event_handler_instance_t wifi_handler,ip_handler;
-static bool wifi_started,sntp_started,nvs_ready;
+static bool wifi_initialized,wifi_registered,ip_registered,wifi_started,sntp_started,nvs_ready;
 static void (*iteration)(void);
 enum { CONNECTED=1, STOP=2 };
 static void wifi_event(void *ctx,esp_event_base_t base,int32_t id,void *data)
@@ -47,8 +47,11 @@ bool weather_platform_init(void)
     station=esp_netif_create_default_wifi_sta();if(!station)return true;
     const wifi_init_config_t init=WIFI_INIT_CONFIG_DEFAULT();
     if(esp_wifi_init(&init)!=ESP_OK)return true;
-    if(esp_event_handler_instance_register(WIFI_EVENT,ESP_EVENT_ANY_ID,wifi_event,NULL,&wifi_handler)!=ESP_OK||
-       esp_event_handler_instance_register(IP_EVENT,IP_EVENT_STA_GOT_IP,wifi_event,NULL,&ip_handler)!=ESP_OK)return true;
+    wifi_initialized=true;
+    if(esp_event_handler_instance_register(WIFI_EVENT,ESP_EVENT_ANY_ID,wifi_event,NULL,&wifi_handler)!=ESP_OK)return true;
+    wifi_registered=true;
+    if(esp_event_handler_instance_register(IP_EVENT,IP_EVENT_STA_GOT_IP,wifi_event,NULL,&ip_handler)!=ESP_OK)return true;
+    ip_registered=true;
     wifi_config_t wifi={0};
     snprintf((char *)wifi.sta.ssid,sizeof wifi.sta.ssid,"%s",CONFIG_MOSAICO_WIFI_SSID);
     snprintf((char *)wifi.sta.password,sizeof wifi.sta.password,"%s",CONFIG_MOSAICO_WIFI_PASSWORD);
@@ -73,11 +76,18 @@ void weather_platform_stop(void)
 {
     if(task){xEventGroupSetBits(events,STOP);xSemaphoreTake(done,portMAX_DELAY);task=NULL;}
     if(sntp_started){esp_netif_sntp_deinit();sntp_started=false;}
-    if(wifi_started){
+    /* Registration and driver initialization can succeed even when start fails.
+       Remove every callback before releasing the event group it accesses. */
+    if(wifi_registered){
         esp_event_handler_instance_unregister(WIFI_EVENT,ESP_EVENT_ANY_ID,wifi_handler);
-        esp_event_handler_instance_unregister(IP_EVENT,IP_EVENT_STA_GOT_IP,ip_handler);
-        esp_wifi_stop();esp_wifi_deinit();wifi_started=false;
+        wifi_registered=false;
     }
+    if(ip_registered){
+        esp_event_handler_instance_unregister(IP_EVENT,IP_EVENT_STA_GOT_IP,ip_handler);
+        ip_registered=false;
+    }
+    if(wifi_started){esp_wifi_stop();wifi_started=false;}
+    if(wifi_initialized){esp_wifi_deinit();wifi_initialized=false;}
     if(station){esp_netif_destroy_default_wifi(station);station=NULL;}
     if(events){vEventGroupDelete(events);events=NULL;}
     if(done){vSemaphoreDelete(done);done=NULL;}
