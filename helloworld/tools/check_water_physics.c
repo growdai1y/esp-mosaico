@@ -1,10 +1,31 @@
 #include "water_physics.h"
 #include <assert.h>
 #include <math.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <time.h>
 #include <stdlib.h>
 static WaterPhysics s;
+static float circular_current(int direction)
+{
+    const float cx=240,cy=220,radius=58;
+    const float dt=1.0f/60;
+    water_physics_init(&s);
+    water_physics_attract(&s,cx,cy);
+    for(int i=0;i<110;++i)water_physics_step(&s,dt,0);
+    float angular_momentum=0;
+    for(int i=0;i<180;++i){
+        const float angle=direction*i*0.059f;
+        water_physics_attract(&s,cx+radius*cosf(angle),cy+radius*sinf(angle));
+        water_physics_step(&s,dt,0);
+        if(i<60)continue;
+        for(int j=0;j<s.count;++j){
+            const WaterParticle *p=&s.particles[j];
+            angular_momentum+=(p->x-cx)*p->vy-(p->y-cy)*p->vx;
+        }
+    }
+    return angular_momentum/(120*s.count);
+}
 static void validate(void)
 {
     assert(s.count>=WATER_PARTICLES_MIN && s.count<=WATER_PARTICLES && isfinite(s.bodies[0].x) && isfinite(s.bodies[0].y));
@@ -150,9 +171,16 @@ int main(void)
     float held_y=0,held_distance=0;
     for(int i=0;i<s.count;++i){const WaterParticle *p=&s.particles[i];held_y+=p->y/s.count;held_distance+=hypotf(p->x-240,p->y-100)/s.count;}
     printf("Held water: mean y %.1f, radius %.1f\n",held_y,held_distance);fflush(stdout);
-    assert(held_y<150&&held_distance<120);
+    assert(held_y<150&&held_distance<135);
     water_physics_attract(&s,360,130);
-    for(int i=0;i<120;++i){water_physics_step(&s,1.0f/60,5);validate();}
+    for(int i=0;i<120;++i){
+        water_physics_step(&s,1.0f/60,5);validate();
+        if(i==11){
+            const unsigned oldest=(s.trail_head+1)%WATER_TRAIL_SAMPLES;
+            assert(s.trail[s.trail_head].x==360&&s.trail[oldest].x==240);
+        }
+    }
+    for(unsigned i=0;i<WATER_TRAIL_SAMPLES;++i)assert(s.trail[i].x==360);
     float moved_x=0;for(int i=0;i<s.count;++i)moved_x+=s.particles[i].x/s.count;
     assert(moved_x>310);
     const float before_vy=s.particles[0].vy;
@@ -166,6 +194,17 @@ int main(void)
         water_physics_stop_attract(&s);
     }
     puts("PASS: held water gathers, follows pointer, falls after release, stays bounded at corners");
+
+    for(int direction=-1;direction<=1;direction+=2){
+        const float current=circular_current(direction);
+        printf("Circular gesture %d: angular momentum %.0f\n",direction,current);
+        assert(direction*current>750);
+
+        const float vx=s.particles[0].vx,vy=s.particles[0].vy;
+        water_physics_stop_attract(&s);
+        assert(s.stir_vx==0&&s.stir_vy==0&&vx==s.particles[0].vx&&vy==s.particles[0].vy);
+    }
+    puts("PASS: water follows circular swipes in both directions and release preserves momentum");
     /* Isolated impact: exchange normal velocity and separate both boxes. */
     water_physics_init(&s);s.count=0;
     WaterBody *a=&s.bodies[0],*b=&s.bodies[1];

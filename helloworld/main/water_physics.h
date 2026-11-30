@@ -9,6 +9,7 @@
 #define WATER_GRID_W 30
 #define WATER_GRID_H 30
 #define WATER_CONTACT_CELLS 57
+#define WATER_TRAIL_SAMPLES 32
 
 typedef struct {
     float x,y,vx,vy,ox,oy,density,pressure,near_pressure;
@@ -34,6 +35,11 @@ typedef struct {
     int caption_afloat;
     int attracting;
     float attract_x,attract_y;
+    float stir_dx,stir_dy,stir_vx,stir_vy;
+    float trail_elapsed;
+    unsigned trail_head;
+    struct { float x,y; } trail[WATER_TRAIL_SAMPLES];
+    uint8_t trail_delay[WATER_PARTICLES];
     int count;
     float inverse_radius,pressure_scale;
     uint32_t resize_seed;

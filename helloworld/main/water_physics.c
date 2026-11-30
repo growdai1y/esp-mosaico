@@ -175,7 +175,7 @@ int water_physics_grab(WaterPhysics *s,float x,float y)
         WaterBody *b=&s->bodies[i];const float dx=x-b->x,dy=y-b->y;
         const float lx=dx*cosf(b->angle)+dy*sinf(b->angle),ly=-dx*sinf(b->angle)+dy*cosf(b->angle);
         if(fabsf(lx)>b->half_width||ly<-2*b->half_height||ly>0)continue;
-        s->dragging=i+1;s->attracting=0;
+        s->dragging=i+1;water_physics_stop_attract(s);
         if(i==0)s->caption_afloat=0;
         s->grab_dx=b->x-x;s->grab_dy=b->y-y;
         b->vx=b->vy=b->angular_velocity=0;b->contacts=0;return 1;
@@ -201,12 +201,78 @@ void water_physics_release(WaterPhysics *s)
     if(s->dragging){WaterBody *b=&s->bodies[s->dragging-1];b->vx=b->vy=b->angular_velocity=0;}
     s->dragging=0;
 }
+static void start_trail(WaterPhysics *s,float x,float y)
+{
+    const unsigned last=WATER_TRAIL_SAMPLES-1;
+    float min_squared=INFINITY,max_squared=0;
+    for(int i=0;i<s->count;++i){
+        const WaterParticle *p=&s->particles[i];
+        const float dx=p->x-x,dy=p->y-y;
+        const float squared=dx*dx+dy*dy;
+        min_squared=fminf(min_squared,squared);
+        max_squared=fmaxf(max_squared,squared);
+    }
+    const float min_distance=sqrtf(min_squared);
+    const float scale=last/fmaxf(1,sqrtf(max_squared)-min_distance);
+    /* Nearby particles lead; the remaining particles take progressively older targets. */
+    for(int i=0;i<s->count;++i){
+        const WaterParticle *p=&s->particles[i];
+        const float dx=p->x-x,dy=p->y-y;
+        const float distance=sqrtf(dx*dx+dy*dy);
+        s->trail_delay[i]=(uint8_t)clamp((distance-min_distance)*scale+0.5f,0,(float)last);
+    }
+    for(unsigned i=0;i<WATER_TRAIL_SAMPLES;++i){
+        s->trail[i].x=x;
+        s->trail[i].y=y;
+    }
+    s->trail_head=0;
+    s->trail_elapsed=0;
+}
+
 void water_physics_attract(WaterPhysics *s,float x,float y)
 {
     if(s->dragging)return;
-    s->attracting=1;s->attract_x=clamp(x,4,476);s->attract_y=clamp(y,4,474);
+    x=clamp(x,4,476);y=clamp(y,4,474);
+    if(s->attracting){
+        s->stir_dx+=x-s->attract_x;
+        s->stir_dy+=y-s->attract_y;
+    }else{
+        start_trail(s,x,y);
+    }
+    s->attracting=1;s->attract_x=x;s->attract_y=y;
 }
-void water_physics_stop_attract(WaterPhysics *s){s->attracting=0;}
+
+static void record_trail(WaterPhysics *s,float dt)
+{
+    const float interval=1.0f/40;
+    s->trail_elapsed+=dt;
+    if(s->trail_elapsed<interval)return;
+    s->trail_elapsed-=interval;
+    s->trail_head=(s->trail_head+1)%WATER_TRAIL_SAMPLES;
+    s->trail[s->trail_head].x=s->attract_x;
+    s->trail[s->trail_head].y=s->attract_y;
+}
+void water_physics_stop_attract(WaterPhysics *s)
+{
+    s->attracting=0;
+    s->stir_dx=s->stir_dy=s->stir_vx=s->stir_vy=0;
+}
+
+static void update_stir_velocity(WaterPhysics *s,float seconds)
+{
+    /* Use the whole frame's pointer movement regardless of how many events arrived. */
+    const float max_speed=720;
+    float vx=s->stir_dx/seconds,vy=s->stir_dy/seconds;
+    const float speed2=vx*vx+vy*vy;
+    if(speed2>max_speed*max_speed){
+        const float scale=max_speed/sqrtf(speed2);
+        vx*=scale;vy*=scale;
+    }
+    const float blend=1-expf(-seconds/0.065f);
+    s->stir_vx+=(vx-s->stir_vx)*blend;
+    s->stir_vy+=(vy-s->stir_vy)*blend;
+    s->stir_dx=s->stir_dy=0;
+}
 static void particle_bounds(WaterParticle *p)
 {
     p->x=clamp(p->x,4,476);p->y=clamp(p->y,4,474);
@@ -297,12 +363,13 @@ static void particle_step(WaterPhysics *s,float dt)
 {
     const float inverse_radius=s->inverse_radius;
     const float radius_squared=1/(inverse_radius*inverse_radius);
-    const float follow=s->attracting?1-expf(-9*dt):0;
+    const float follow=s->attracting?1-expf(-6.5f*dt):0;
     const float inverse_dt=1/dt;
     const float force=85*sqrtf(s->energy);
     const float left=sinf(s->time*1.53f)+0.30f*sinf(s->time*0.53f);
     const float right=sinf(s->time*1.17f+2.1f);
     const float drag=expf(-0.025f*dt);
+    const bool stirring=s->stir_vx*s->stir_vx+s->stir_vy*s->stir_vy>4;
     for(int i=0;i<s->count;++i){
         WaterParticle *p=&s->particles[i];p->ox=p->x;p->oy=p->y;
         /* Broad horizontal paddles move the water mass, rather than firing
@@ -312,8 +379,20 @@ static void particle_step(WaterPhysics *s,float dt)
         if(s->attracting){
             /* Damped attraction keeps a finite blob through SPH pressure.
                Release preserves momentum and restores gravity/paddles. */
-            const float tx=clamp(4.5f*(s->attract_x-p->x),-380,380);
-            const float ty=clamp(4.5f*(s->attract_y-p->y),-380,380);
+            const unsigned delay=s->trail_delay[i];
+            const unsigned sample=(s->trail_head+WATER_TRAIL_SAMPLES-delay)%WATER_TRAIL_SAMPLES;
+            const float x=delay?s->trail[sample].x:s->attract_x;
+            const float y=delay?s->trail[sample].y:s->attract_y;
+            const float dx=x-p->x,dy=y-p->y;
+            float tx=clamp(3.4f*dx,-255,255),ty=clamp(3.4f*dy,-255,255);
+            if(stirring&&delay<12){
+                /* The front follows the swipe; the tail follows the recorded path. */
+                const float radius=110;
+                const float weight=fmaxf(0,1-(dx*dx+dy*dy)/(radius*radius));
+                const float coupling=1.5f*weight*weight*(1-delay/12.0f);
+                tx+=coupling*s->stir_vx;
+                ty+=coupling*s->stir_vy;
+            }
             p->vx+=(tx-p->vx)*follow;p->vy+=(ty-p->vy)*follow;
         }else{
             p->vx=(p->vx+force*(left*lw-right*rw)*dt)*drag;
@@ -469,12 +548,14 @@ static void body_step(WaterPhysics *s,int index,float dt)
 void water_physics_step(WaterPhysics *s,float seconds,float strength)
 {
     strength=clamp(strength,0,WATER_WAVE_MAX);
+    if(s->attracting&&seconds>0.000001f)update_stir_velocity(s,seconds);
     while(seconds>0.000001f){
         const float dt=fminf(seconds,1.0f/120);
         s->energy+=(strength-s->energy)*fminf(1,dt*3);
         s->amplitude=90*sqrtf(s->energy);
         s->phase+=dt;s->time+=dt;
         s->pressure_scale=fminf(1,s->pressure_scale+dt*0.8f);
+        if(s->attracting)record_trail(s,dt);
         particle_step(s,dt);
         for(int i=0;i<WATER_BODIES;++i)body_step(s,i,dt);
         resolve_bodies(s);seconds-=dt;
