@@ -1,6 +1,6 @@
 # Hello Mosaico!
 
-![ESP-Mosaico 최초 실행 10초. 바닥에 모인 물 위로 세 문장이 떨어지고 파도 위에 떠다닙니다.](docs/mosaico-demo.gif)
+![실행 중인 ESP-Mosaico 시뮬레이터를 10초간 캡처한 화면.](docs/mosaico-demo.gif)
 
 [톱니바퀴 설정 화면 보기](docs/mosaico-settings.png)
 
