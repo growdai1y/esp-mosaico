@@ -6,7 +6,8 @@
 #include <math.h>
 #include <string.h>
 #include <stdlib.h>
-#define RADIUS 16.0f
+#include <stdbool.h>
+#define RADIUS 18.5f
 #define REST_DENSITY 2.2f
 static float clamp(float v,float lo,float hi){return fmaxf(lo,fminf(hi,v));}
 static int cell_x(float x,float scale){return (int)clamp(x*scale,0,WATER_GRID_W-1);}
@@ -77,8 +78,8 @@ void water_physics_init(WaterPhysics *s)
     s->inverse_radius=sqrtf(s->count/2048.0f)/RADIUS;
     s->resize_seed=1;
     s->pressure_scale=1;
-    /* Start with a shallow pool. Higher rows narrow toward its rim. */
-    const int columns=75;
+    /* Fill the lower three fifths. Higher rows narrow toward the rim. */
+    const int columns=50;
     const int rows=(s->count+columns-1)/columns;
     for(int i=0;i<s->count;++i){
         WaterParticle *p=&s->particles[i];
@@ -89,17 +90,20 @@ void water_physics_init(WaterPhysics *s)
         const float half_span=211+23*depth;
         const uint32_t jitter=1664525u*(uint32_t)i+1013904223u;
         p->x=240+across*half_span+((jitter>>16)&7)*0.18f-0.63f;
-        p->y=339+134*depth+14*across*across*(1-depth)+((jitter>>24)&7)*0.12f-0.42f;
+        p->y=186+287*depth+12*across*across*(1-depth)+((jitter>>24)&7)*0.12f-0.42f;
         p->density=REST_DENSITY;
     }
     const float widths[WATER_BODIES]=WATER_BODY_WIDTHS;
+    const float densities[WATER_BODIES]={0.50f,1.0f,1.35f};
     const float initial_x[WATER_BODIES]={240,116,364};
     const float initial_y[WATER_BODIES]={121,177,177};
     for(int i=0;i<WATER_BODIES;++i){
         WaterBody *b=&s->bodies[i];b->half_width=widths[i]/2;b->half_height=WATER_BODY_HEIGHT/2;
+        b->relative_density=densities[i];
         b->x=initial_x[i];b->y=initial_y[i];b->vx=i==0?0:i==1?-12:18;
     }
     surface(s,0);grid(s);
+    s->caption_waterline=water_height(s,s->bodies[0].x);
 }
 static void confine(WaterBody *b)
 {
@@ -171,7 +175,9 @@ int water_physics_grab(WaterPhysics *s,float x,float y)
         WaterBody *b=&s->bodies[i];const float dx=x-b->x,dy=y-b->y;
         const float lx=dx*cosf(b->angle)+dy*sinf(b->angle),ly=-dx*sinf(b->angle)+dy*cosf(b->angle);
         if(fabsf(lx)>b->half_width||ly<-2*b->half_height||ly>0)continue;
-        s->dragging=i+1;s->attracting=0;s->grab_dx=b->x-x;s->grab_dy=b->y-y;
+        s->dragging=i+1;s->attracting=0;
+        if(i==0)s->caption_afloat=0;
+        s->grab_dx=b->x-x;s->grab_dy=b->y-y;
         b->vx=b->vy=b->angular_velocity=0;b->contacts=0;return 1;
     }
     return 0;
@@ -205,6 +211,64 @@ static void particle_bounds(WaterParticle *p)
 {
     p->x=clamp(p->x,4,476);p->y=clamp(p->y,4,474);
 }
+/* A short-range contact pass complements the longer-range fluid pressure.
+   The cell width matches the rendered particle diameter. */
+enum { CONTACT_PASSES=2 };
+static const float particle_gap=8.5f;
+
+static int contact_cell(float position)
+{
+    return (int)(position*(1.0f/8.5f));
+}
+
+static bool wall_blocks(const WaterParticle *p,float dx,float dy)
+{
+    return (p->x<=4.01f&&dx<0)||(p->x>=475.99f&&dx>0)||
+           (p->y<=4.01f&&dy<0)||(p->y>=473.99f&&dy>0);
+}
+
+void water_physics_separate_particles(WaterPhysics *s)
+{
+    for(int pass=0;pass<CONTACT_PASSES;++pass){
+        memset(s->contact_heads,0xff,sizeof s->contact_heads);
+        for(int i=0;i<s->count;++i){
+            const WaterParticle *p=&s->particles[i];
+            const int cell=contact_cell(p->y)*WATER_CONTACT_CELLS+contact_cell(p->x);
+            s->next[i]=s->contact_heads[cell];
+            s->contact_heads[cell]=(int16_t)i;
+        }
+        bool touched=false;
+        for(int i=0;i<s->count;++i){
+            WaterParticle *a=&s->particles[i];
+            const int cx=contact_cell(a->x),cy=contact_cell(a->y);
+            const int left=cx>0?cx-1:0,right=cx+1<WATER_CONTACT_CELLS?cx+1:cx;
+            const int top=cy>0?cy-1:0,bottom=cy+1<WATER_CONTACT_CELLS?cy+1:cy;
+            for(int y=top;y<=bottom;++y)for(int x=left;x<=right;++x){
+                for(int j=s->contact_heads[y*WATER_CONTACT_CELLS+x];j>=0;j=s->next[j]){
+                    if(j<=i)continue;
+                    WaterParticle *b=&s->particles[j];
+                    const float dx=b->x-a->x,dy=b->y-a->y,d2=dx*dx+dy*dy;
+                    if(d2>=particle_gap*particle_gap)continue;
+                    touched=true;
+                    const float d=sqrtf(d2);
+                    const float nx=d>0.001f?dx/d:((i^j)&1?1:-1);
+                    const float ny=d>0.001f?dy/d:0;
+                    const bool pin_a=wall_blocks(a,-nx,-ny),pin_b=wall_blocks(b,nx,ny);
+                    const float a_share=pin_a==pin_b?0.5f:pin_a?0:1;
+                    const float move=particle_gap-d;
+                    a->x-=nx*move*a_share;
+                    a->y-=ny*move*a_share;
+                    b->x+=nx*move*(1-a_share);
+                    b->y+=ny*move*(1-a_share);
+                    particle_bounds(a);
+                    particle_bounds(b);
+                }
+            }
+        }
+        if(!touched)break;
+    }
+}
+
 void water_physics_set_particle_count(WaterPhysics *s,int count)
 {
     if(count<WATER_PARTICLES_MIN)count=WATER_PARTICLES_MIN;
@@ -227,6 +291,7 @@ void water_physics_set_particle_count(WaterPhysics *s,int count)
         particle_bounds(copy);
     }
     s->inverse_radius=sqrtf(s->count/2048.0f)/RADIUS;
+    water_physics_separate_particles(s);
 }
 static void particle_step(WaterPhysics *s,float dt)
 {
@@ -301,7 +366,9 @@ static void particle_step(WaterPhysics *s,float dt)
         for(int j=0;j<WATER_BODIES;++j){
             const WaterBody *b=&s->bodies[j];
             const float dx=p->x-b->x,dy=p->y-b->y,lx=dx*cs[j]+dy*sn[j],ly=-dx*sn[j]+dy*cs[j];
-            const float side=b->half_width+2-fabsf(lx),top=ly+2*b->half_height+2,bottom=3-ly;
+            const float side=b->half_width+2-fabsf(lx),top=ly+2*b->half_height+2;
+            /* Let the free surface pass through the floating caption's lower half. */
+            const float bottom=(j==0?-b->half_height:3)-ly;
             if(side>0&&top>0&&bottom>0){
                 float mx=0,my=0;const float max_move=70*dt;
                 if(side<fminf(top,bottom))mx=copysignf(fminf(side*0.25f,max_move),lx);
@@ -310,6 +377,10 @@ static void particle_step(WaterPhysics *s,float dt)
             }
         }
         particle_bounds(p);
+    }
+    water_physics_separate_particles(s);
+    for(int i=0;i<s->count;++i){
+        WaterParticle *p=&s->particles[i];
         p->vx=clamp((p->x-p->ox)*inverse_dt,-450,450);p->vy=clamp((p->y-p->oy)*inverse_dt,-450,450);
     }
     surface(s,dt);
@@ -320,30 +391,79 @@ static void body_step(WaterPhysics *s,int index,float dt)
     if(s->dragging==index+1){b->contacts=0;return;}
     float ax=0,ay=150,torque=0,submerged=0;b->contacts=0;
     const float cs=cosf(b->angle),sn=sinf(b->angle);
+    const float lift_per_sample=150/(13*b->relative_density);
+    const float water_drag=12.0f;
     for(int i=0;i<13;++i){
         const float offset=(i-6)*(b->half_width/6),px=b->x+offset*cs;
         const float bottom=b->y+offset*sn;
         const float fraction=clamp((bottom-water_height(s,px))/(2*b->half_height*cs),0,1);
         if(fraction<=0)continue;
-        /* Archimedes, per unit thickness: the body has 45% water density.
-           At rest about 45% of its rectangle area is submerged. */
-        const float lift=(150/0.45f)*fraction/13;
+        /* Lower density means more lift per unit mass at the same depth. */
+        const float lift=lift_per_sample*fraction;
         const float relative=b->vy+offset*cs*b->angular_velocity-sample(s->surface_velocity,px);
-        const float resistance=12.0f*fraction*relative/13;
+        const float resistance=water_drag*fraction*relative/13;
         ay-=lift+resistance;torque-=(lift+resistance)*offset/((b->half_width*b->half_width+b->half_height*b->half_height)/3);
         submerged+=fraction/13;++b->contacts;
     }
+    const float waterline=water_height(s,b->x);
+    if(index==0){
+        /* Follow a trimmed mean across the caption, so an isolated crest or
+           trough cannot pull the whole caption up or down in one step. */
+        const float span=b->half_width*0.65f;
+        float sum=0,low=480,high=0;
+        for(int i=-2;i<=2;++i){
+            const float height=water_height(s,b->x+span*i*0.5f);
+            sum+=height;
+            low=fminf(low,height);
+            high=fmaxf(high,height);
+        }
+        const float local=(sum-low-high)/3;
+        const float slope_speed=clamp((local-s->caption_waterline)*10,-88,88);
+        s->caption_waterline+=slope_speed*dt;
+        if(submerged>0)s->caption_afloat=1;
+        if(s->caption_afloat){
+            const float target=fminf(470,s->caption_waterline+b->half_height*cs);
+            const float target_vy=clamp((target-b->y)*8+0.65f*slope_speed,-96,96);
+            ay=clamp((target_vy-b->vy)*12,-340,340);
+        }
+    }else if(submerged>0){
+        const float depth=index==1?0.5f:0.77f;
+        const float lowest_edge=index==2?438.0f:470.0f;
+        const float target=fminf(lowest_edge,waterline+(478-waterline)*depth+b->half_height*cs);
+        const float blend=fminf(1,submerged*2);
+        const float track=clamp((target-b->y)*7.5f,-500,500)-5.5f*b->vy;
+        ay+=(track-ay)*blend;
+    }
     float current=0,current_weight=0;
+    const float sample_y=index==0?waterline+22:b->y;
     for(int i=0;i<s->count;++i){
         const WaterParticle *p=&s->particles[i];
-        if(fabsf(p->x-b->x)<b->half_width+5&&fabsf(p->y-b->y)<35&&p->density>1){current+=p->vx;current_weight+=1;}
+        if(fabsf(p->x-b->x)<b->half_width+18&&fabsf(p->y-sample_y)<48&&p->density>1){
+            current+=p->vx;
+            current_weight+=1;
+        }
     }
     if(current_weight>0)current/=current_weight;
-    ax+=(current-b->vx)*2.0f*submerged-b->vx*0.03f;
-    torque-=b->angular_velocity*(0.4f+4*submerged);
+    float target_angle=0,angle_limit=0.12f;
+    float coupling=submerged;
+    if(index==0){
+        const float span=fmaxf(16,b->half_width*0.75f);
+        const float left=fmaxf(0,b->x-span),right=fminf(479,b->x+span);
+        const float left_height=(water_height(s,left)+water_height(s,(left+b->x)*0.5f))*0.5f;
+        const float right_height=(water_height(s,right)+water_height(s,(right+b->x)*0.5f))*0.5f;
+        coupling=clamp(1-(fminf(left_height,right_height)-b->y)/78,0,1);
+        angle_limit=0.26f;
+        target_angle=clamp(atan2f(right_height-left_height,(right-left)*0.75f),-angle_limit,angle_limit)*coupling;
+    }
+    const float sway=42*sqrtf(s->energy/10)*sinf(s->time*1.55f+0.9f*index);
+    const float target_vx=clamp(current*0.75f+sway,-105,105);
+    ax+=(target_vx-b->vx)*2.4f*coupling-b->vx*0.03f;
+    /* Only the surface caption tilts with the wave. The others level out. */
+    torque+=(target_angle-b->angle)*85-b->angular_velocity*(16+4*submerged);
     b->vx+=ax*dt;b->vy+=ay*dt;b->angular_velocity+=torque*dt;
+    if(index==0&&s->caption_afloat)b->vy=clamp(b->vy,-108,108);
     b->x+=b->vx*dt;b->y+=b->vy*dt;b->angle+=b->angular_velocity*dt;
-    if(fabsf(b->angle)>0.65f){b->angle=copysignf(0.65f,b->angle);b->angular_velocity*=-0.2f;}
+    if(fabsf(b->angle)>angle_limit){b->angle=copysignf(angle_limit,b->angle);b->angular_velocity=0;}
     confine(b);
 }
 void water_physics_step(WaterPhysics *s,float seconds,float strength)

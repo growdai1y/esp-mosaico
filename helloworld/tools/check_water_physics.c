@@ -17,6 +17,7 @@ static void validate(void)
         const WaterBody *b=&s.bodies[i];const float sn=sinf(b->angle),cs=cosf(b->angle);
         const float ex=b->half_width*fabsf(cs)+b->half_height*fabsf(sn),ey=b->half_width*fabsf(sn)+b->half_height*fabsf(cs);
         assert(isfinite(b->x)&&isfinite(b->y)&&isfinite(b->vx)&&isfinite(b->vy)&&isfinite(b->angle));
+        assert(fabsf(b->angle)<=(i==0?0.261f:0.121f));
         assert(b->x+b->half_height*sn-ex>=0.9f&&b->x+b->half_height*sn+ex<=479.1f);
         assert(b->y-b->half_height*cs-ey>=0.9f&&b->y-b->half_height*cs+ey<=478.1f);
         for(int j=i+1;j<WATER_BODIES;++j)assert(water_body_overlap(b,&s.bodies[j])<0.1f);
@@ -29,6 +30,24 @@ int main(void)
     _set_error_mode(_OUT_TO_STDERR);
     _set_abort_behavior(0,_WRITE_ABORT_MSG|_CALL_REPORTFAULT);
 #endif
+    /* Coincident particles can arise when a wave hits a boundary. */
+    const float contacts[3][2]={{240,474},{4,240},{476,240}};
+    for(int wall=0;wall<3;++wall){
+        water_physics_init(&s);
+        s.count=2;
+        for(int i=0;i<2;++i){
+            s.particles[i].x=contacts[wall][0];
+            s.particles[i].y=contacts[wall][1];
+        }
+        water_physics_separate_particles(&s);
+        assert(hypotf(s.particles[0].x-s.particles[1].x,
+                     s.particles[0].y-s.particles[1].y)>8.4f);
+        for(int i=0;i<2;++i){
+            assert(s.particles[i].x>=4&&s.particles[i].x<=476);
+            assert(s.particles[i].y>=4&&s.particles[i].y<=474);
+        }
+    }
+    puts("PASS: coincident particles separate along the floor and side walls");
     water_physics_init(&s);
     assert(s.energy==WATER_WAVE_DEFAULT&&s.damping==WATER_VISCOSITY_DEFAULT);
     clock_t begin=clock();
@@ -45,14 +64,16 @@ int main(void)
     assert(!s.dragging&&s.bodies[0].y>y&&s.bodies[0].vy>0);validate();
     puts("PASS: drag captures greeting, water keeps flowing, release restores gravity");
     for(int wall=0;wall<4;++wall){
-        water_physics_init(&s);s.bodies[0].angle=0;
-        if(wall==0){s.bodies[0].x=s.bodies[0].half_width;s.bodies[0].vx=-200;}
-        if(wall==1){s.bodies[0].x=480-s.bodies[0].half_width;s.bodies[0].vx=200;}
-        if(wall==2){s.bodies[0].y=2*s.bodies[0].half_height;s.bodies[0].vy=-200;}
-        if(wall==3){s.bodies[0].y=478;s.bodies[0].vy=200;}
-        water_physics_step(&s,0.005f,0);assert(s.bodies[0].wall_hits>0);
-        if(wall==0)assert(s.bodies[0].vx>0);if(wall==1)assert(s.bodies[0].vx<0);
-        if(wall==2)assert(s.bodies[0].vy>0);if(wall==3)assert(s.bodies[0].vy<0);
+        water_physics_init(&s);
+        WaterBody *body=&s.bodies[wall==3?2:0];
+        body->angle=0;
+        if(wall==0){body->x=body->half_width;body->vx=-200;}
+        if(wall==1){body->x=480-body->half_width;body->vx=200;}
+        if(wall==2){body->y=2*body->half_height;body->vy=-200;}
+        if(wall==3){body->y=478;body->vy=200;}
+        water_physics_step(&s,0.005f,0);assert(body->wall_hits>0);
+        if(wall==0)assert(body->vx>0);if(wall==1)assert(body->vx<0);
+        if(wall==2)assert(body->vy>0);if(wall==3)assert(body->vy<0);
         validate();
     }
     puts("PASS: glyph and particles stay in the animation area; four walls reflect velocity");
@@ -60,41 +81,76 @@ int main(void)
     for(int i=0;i<120;++i){water_physics_step(&s,1.0f/60,200);assert(s.energy<=WATER_WAVE_MAX);validate();}
     puts("PASS: excessive wave input is capped and particles remain bounded");
     water_physics_init(&s);
-    s.energy=0;
-    /* Keep the buoyancy measurement independent of the opening layout.
-       The centered title can rest across the other two rectangles. */
-    s.bodies[0].x=76;s.bodies[0].y=258;s.bodies[0].vx=18;
-    s.bodies[1].x=260;s.bodies[1].y=223;
-    s.bodies[2].x=366;s.bodies[2].y=293;
-    float draft=0,vertical_speed=0;
-    for(int i=0;i<480;++i){
-        water_physics_step(&s,1.0f/60,0);
-        if(i>=360){draft+=(s.bodies[0].y-water_height(&s,s.bodies[0].x))/120;vertical_speed+=fabsf(s.bodies[0].vy)/120;}
-    }
-    printf("Calm-water mean draft %.1fpx, mean vertical speed %.1fpx/s\n",draft,vertical_speed);
-    fflush(stdout);
-    assert(draft>2&&draft<32&&vertical_speed<45);
-    puts("PASS: buoyancy finds a partially submerged equilibrium instead of hovering over droplets");
+    for(int j=0;j<WATER_BODIES;++j)s.bodies[j].angle=0.12f;
+    for(int i=0;i<22;++i)water_physics_step(&s,1.0f/60,0);
+    for(int j=0;j<WATER_BODIES;++j)assert(fabsf(s.bodies[j].angle)<0.06f);
+    puts("PASS: tilted captions level themselves");
     water_physics_init(&s);
-    float span_sum=0,span_peak=0;
+    /* A sloped water profile should turn only the surface caption toward it. */
+    for(int i=0;i<96;++i)s.surface[i]=160+i*1.0f;
+    s.bodies[0].x=240;
+    s.bodies[0].y=201;
+    s.bodies[0].angle=s.bodies[0].angular_velocity=0;
+    water_physics_step(&s,1.0f/120,0);
+    assert(s.bodies[0].angle>0&&s.bodies[0].angular_velocity>0);
+    puts("PASS: surface caption follows the slope");
+    water_physics_init(&s);
+    float drift_min[WATER_BODIES]={480,480,480},drift_max[WATER_BODIES]={0};
+    float span_sum=0,span_peak=0,peak_y_step=0;
     int samples=0;
     for(int frame=0;frame<600;++frame){
+        const float previous_y=s.bodies[0].y;
         water_physics_step(&s,1.0f/60,WATER_WAVE_DEFAULT);
         validate();
         if(frame<180)continue;
+        peak_y_step=fmaxf(peak_y_step,fabsf(s.bodies[0].y-previous_y));
+        for(int j=0;j<WATER_BODIES;++j){
+            drift_min[j]=fminf(drift_min[j],s.bodies[j].x);
+            drift_max[j]=fmaxf(drift_max[j],s.bodies[j].x);
+        }
         float low=1000,high=-1000;
         for(int x=15;x<466;x+=5){const float y=water_height(&s,(float)x);low=fminf(low,y);high=fmaxf(high,y);}
         const float span=high-low;span_sum+=span;span_peak=fmaxf(span_peak,span);++samples;
     }
     printf("Default level %d: mean bulk-wave span %.1fpx, peak %.1fpx\n",WATER_WAVE_DEFAULT,span_sum/samples,span_peak);
-    assert(span_sum/samples>50); /* Regressions must not restore the weak default swell. */
+    printf("Surface caption peak per-frame vertical movement: %.2f px\n",peak_y_step);
+    assert(peak_y_step<2.2f);
+    assert(span_sum/samples>50);
+    for(int j=0;j<WATER_BODIES;++j)assert(drift_max[j]-drift_min[j]>18);
+    printf("PASS: caption horizontal travel %.0f/%.0f/%.0f px\n",
+           drift_max[0]-drift_min[0],drift_max[1]-drift_min[1],drift_max[2]-drift_min[2]); /* Regressions must not restore the weak default swell. */
+    water_physics_init(&s);s.energy=0;
+    float relative_depth[WATER_BODIES]={0},surface_immersed=0;
+    for(int i=0;i<660;++i){
+        water_physics_step(&s,1.0f/60,0);
+        validate();
+        if(i<540)continue;
+        const WaterBody *caption=&s.bodies[0];
+        const float fraction=(caption->y-water_height(&s,caption->x))/(2*caption->half_height*cosf(caption->angle));
+        surface_immersed+=fminf(1,fmaxf(0,fraction))/120;
+        for(int j=0;j<WATER_BODIES;++j){
+            const WaterBody *body=&s.bodies[j];
+            const float height=water_height(&s,body->x);
+            const float center=body->y-body->half_height*cosf(body->angle);
+            relative_depth[j]+=(center-height)/fmaxf(1,478-height)/120;
+        }
+    }
+    printf("Caption depth: surface %.2f, middle %.2f, lower %.2f\n",
+           relative_depth[0],relative_depth[1],relative_depth[2]);
+    fflush(stdout);
+    printf("Surface caption submerged fraction: %.2f\n",surface_immersed);
+    assert(surface_immersed>0.35f&&surface_immersed<0.65f);
+    assert(relative_depth[1]>0.32f&&relative_depth[1]<0.68f);
+    assert(relative_depth[2]>relative_depth[1]+0.13f&&relative_depth[2]<0.84f);
+    assert(s.bodies[2].y<455);
+
     water_physics_init(&s);s.energy=0;
     water_physics_attract(&s,240,100);
     for(int i=0;i<240;++i){water_physics_step(&s,1.0f/60,0);validate();}
     float held_y=0,held_distance=0;
     for(int i=0;i<s.count;++i){const WaterParticle *p=&s.particles[i];held_y+=p->y/s.count;held_distance+=hypotf(p->x-240,p->y-100)/s.count;}
     printf("Held water: mean y %.1f, radius %.1f\n",held_y,held_distance);fflush(stdout);
-    assert(held_y<150&&held_distance<110);
+    assert(held_y<150&&held_distance<120);
     water_physics_attract(&s,360,130);
     for(int i=0;i<120;++i){water_physics_step(&s,1.0f/60,5);validate();}
     float moved_x=0;for(int i=0;i<s.count;++i)moved_x+=s.particles[i].x/s.count;

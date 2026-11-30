@@ -8,6 +8,7 @@
 #define WATER_PARTICLES_MIN 640
 #define WATER_GRID_W 30
 #define WATER_GRID_H 30
+#define WATER_CONTACT_CELLS 57
 
 typedef struct {
     float x,y,vx,vy,ox,oy,density,pressure,near_pressure;
@@ -21,6 +22,7 @@ typedef struct {
     /* x,y is the centre of the lower edge, matching the buoyancy samples. */
     float x,y,vx,vy,angle,angular_velocity;
     float half_width,half_height;
+    float relative_density; /* Density divided by water density. */
     int contacts,wall_hits;
 } WaterBody;
 typedef struct {
@@ -28,6 +30,8 @@ typedef struct {
     WaterBody bodies[WATER_BODIES];
     int dragging; /* selected index + 1; zero means no selection */
     float grab_dx,grab_dy;
+    float caption_waterline;
+    int caption_afloat;
     int attracting;
     float attract_x,attract_y;
     int count;
@@ -35,10 +39,12 @@ typedef struct {
     uint32_t resize_seed;
     WaterParticle particles[WATER_PARTICLES];
     int16_t heads[WATER_GRID_W*WATER_GRID_H],next[WATER_PARTICLES];
+    int16_t contact_heads[WATER_CONTACT_CELLS*WATER_CONTACT_CELLS];
     float surface[96],surface_velocity[96];
 } WaterPhysics;
 float water_height(const WaterPhysics *state,float x);
 void water_physics_init(WaterPhysics *state);
+void water_physics_separate_particles(WaterPhysics *state);
 void water_physics_set_particle_count(WaterPhysics *state,int count);
 void water_physics_step(WaterPhysics *state,float seconds,float strength);
 void water_physics_set_text_width(WaterPhysics *state,int index,int width);

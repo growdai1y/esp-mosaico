@@ -157,6 +157,15 @@ static void move_reset_particles(uint64_t now)
             reset_transition.particles[i].vy=y==reset_transition.particles[i].y?vy:bounce*vy;
         }
     }
+    for(int i=0;i<physics.count;++i){
+        physics.particles[i].x=reset_transition.particles[i].x;
+        physics.particles[i].y=reset_transition.particles[i].y;
+    }
+    water_physics_separate_particles(&physics);
+    for(int i=0;i<physics.count;++i){
+        reset_transition.particles[i].x=physics.particles[i].x;
+        reset_transition.particles[i].y=physics.particles[i].y;
+    }
 }
 
 static void release_reset_particles(uint64_t now)
@@ -226,7 +235,6 @@ static void draw_text(int index,const WaterBody *body)
     const float cs=cosf(body->angle),sn=sinf(body->angle);
     const float cx=body->x+body->half_height*sn,cy=body->y-body->half_height*cs;
     const int width=messages[index].width,height=WATER_TEXT_HEIGHT;
-    const uint16_t color=0xffff;
     const float hw=width*0.5f,hh=height*0.5f;
     const float ex=hw*fabsf(cs)+hh*fabsf(sn),ey=hw*fabsf(sn)+hh*fabsf(cs);
     const int x0=(int)fmaxf(0,floorf(cx-ex)),x1=(int)fminf(WIDTH,ceilf(cx+ex));
@@ -239,6 +247,7 @@ static void draw_text(int index,const WaterBody *body)
             const unsigned alpha=messages[index].alpha[(int)v*width+(int)u];
             if(alpha==0)continue;
             uint16_t *dst=frame+y*WIDTH+x;
+            const uint16_t color=0xffff;
             if(alpha==255){*dst=color;continue;}
             const unsigned inv=255-alpha;
             const unsigned r=((color>>11)*alpha+(*dst>>11)*inv+127)/255;
@@ -265,14 +274,14 @@ static void render(float time,int count)
         }
     }
     for(int i=0;i<count;++i){
-        const int cx=(int)(view[i].x+0.5f),cy=(int)(view[i].y+0.5f);
+        const int x=(int)(view[i].x+0.5f),cy=(int)(view[i].y+0.5f);
+        const int cx=x>WIDTH-5?WIDTH-5:x;
         const unsigned green=view[i].density<1.0f?205:125;
         const uint16_t core=rgb(30,green,255),edge=rgb(12,70,160);
-        /* Particle centers stay at least 3 pixels inside the canvas. */
-        static const int span[]={0,2,2,3,2,2,0};
-        static const int inner[]={-1,0,1,2,1,0,-1};
-        for(int row=0;row<7;++row){
-            uint16_t *dst=frame+(cy+row-3)*WIDTH+cx;
+        static const int span[]={0,2,3,3,4,3,3,2,0};
+        static const int inner[]={-1,-1,1,2,2,2,1,-1,-1};
+        for(int row=0;row<9;++row){
+            uint16_t *dst=frame+(cy+row-4)*WIDTH+cx;
             for(int x=-span[row];x<=span[row];++x)dst[x]=abs(x)<=inner[row]?core:edge;
         }
     }
