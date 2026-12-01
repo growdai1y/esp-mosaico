@@ -36,6 +36,7 @@ static bool capture_offset(WeatherSnapshot *weather,const WaterSettings *setting
     for(int i=0;i<180;++i)water_physics_step(&physics,1.0f/60,(float)active.wave);
     scene.particle_count=physics.count;scene.body_count=physics.body_count;
     scene.time_slider=slider;
+    scene.caption_opacity=1;
     memcpy(scene.bodies,physics.bodies,sizeof scene.bodies);
     memcpy(scene.surface,physics.surface,sizeof scene.surface);
     for(int i=0;i<physics.count;++i){
@@ -55,6 +56,7 @@ static bool animation(WeatherSnapshot *weather,const WaterSettings *settings,int
 {
     WaterSettings active=*settings;WaterTimePolicy policy={0};
     memset(&scene,0,sizeof scene);water_physics_init(&physics);
+    scene.caption_opacity=1;
     water_time_policy_apply(&policy,&active,&physics,weather,now);
     physics.damping=active.viscosity;
     water_captions_apply(&physics,&active,text,weather_caption_mode(weather,now));

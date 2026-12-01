@@ -31,7 +31,7 @@ static void *timer;
 static WaterPhysics physics;
 static uint16_t *frame;
 static WaterSceneSnapshot scene;
-static int caption_mode=-1;
+static WaterCaptionTransition captions;
 static WaterTimePolicy time_policy;
 static WaterTimeSlider time_slider;
 static uint64_t last_slider_ms;
@@ -52,14 +52,6 @@ static uint64_t animation_clock_ms(void)
 #else
     return gsp_sim_bridge_time_ms();
 #endif
-}
-
-static void sync_captions(bool force,int64_t display_now)
-{
-    const WeatherCaptionMode mode=weather_caption_mode(&weather_view.weather,display_now);
-    if(force||caption_mode!=(int)mode){
-        water_captions_apply(&physics,&settings,messages,mode);caption_mode=(int)mode;
-    }
 }
 
 static void advance_animation(float elapsed)
@@ -103,7 +95,8 @@ static void reset_animation(void)
     physics.damping=settings.viscosity;
     water_physics_set_particle_count(&physics,settings.particles);
     water_time_policy_apply(&time_policy,&settings,&physics,&weather_view.weather,(int64_t)time(NULL));
-    sync_captions(true,water_time_slider_now(&time_slider,(int64_t)time(NULL)));
+    const int64_t display_time=water_time_slider_now(&time_slider,(int64_t)time(NULL));
+    water_captions_begin(&captions,&physics,&settings,messages,weather_caption_mode(&weather_view.weather,display_time));
 #ifndef ESP_PLATFORM
     last_tick_ms=0;
 #endif
@@ -129,7 +122,7 @@ static void on_pointer(esp_gsp_handle_t ui,int32_t x,int32_t y,bool pressed,void
         if(pressed&&!pointer_pressed&&water_settings_tap(&settings,(int)x,(int)y)){
             physics.damping=settings.viscosity;
             water_physics_set_particle_count(&physics,settings.particles);
-            sync_captions(true,water_time_slider_now(&time_slider,(int64_t)time(NULL)));
+            water_captions_apply(&physics,&settings,messages,captions.mode);
         }
         pointer_pressed=pressed;
         unlock();
@@ -192,7 +185,8 @@ static void tick(esp_gsp_handle_t ui,void *ctx)
     if(water_time_slider_step(&time_slider,slider_elapsed))settings.dirty=true;
     const int64_t display_time=water_time_slider_now(&time_slider,wall_time);
     water_time_policy_apply(&time_policy,&settings,&physics,&weather_view.weather,wall_time);
-    sync_captions(false,display_time);
+    water_captions_step(&captions,&physics,&settings,messages,
+                        weather_caption_mode(&weather_view.weather,display_time),fminf(0.05f,slider_elapsed));
     if(previous_revision!=weather_view.revision||last_clock_minute!=display_time/60)settings.dirty=true;
     last_clock_minute=display_time/60;
 #ifndef ESP_PLATFORM
@@ -223,6 +217,7 @@ static void tick(esp_gsp_handle_t ui,void *ctx)
     memcpy(scene.surface,physics.surface,sizeof scene.surface);
     scene.particle_count=physics.count;scene.body_count=physics.body_count;
     scene.time_slider=time_slider;
+    scene.caption_opacity=captions.opacity;
     scene.reset_active=reset_transition.active;
     scene.reset_angle=water_reset_angle(&reset_transition);
     scene.reset_ripple=reset_released_at?fmaxf(0,1-(slider_now-reset_released_at)/(float)RESET_RIPPLE_MS):0;

@@ -1,4 +1,5 @@
 #include "water_captions.h"
+#include <math.h>
 #include <string.h>
 void water_captions_apply(WaterPhysics *physics,const WaterSettings *settings,
                           WaterText messages[WATER_BODIES],WeatherCaptionMode mode)
@@ -16,5 +17,30 @@ void water_captions_apply(WaterPhysics *physics,const WaterSettings *settings,
             memset(&messages[i],0,sizeof messages[i]);
             water_physics_set_text_contact(physics,i,NULL,0,0);
         }
+    }
+}
+
+void water_captions_begin(WaterCaptionTransition *transition,WaterPhysics *physics,
+                          const WaterSettings *settings,WaterText messages[WATER_BODIES],WeatherCaptionMode mode)
+{
+    *transition=(WaterCaptionTransition){.mode=mode,.entering=true};
+    water_captions_apply(physics,settings,messages,mode);
+}
+
+void water_captions_step(WaterCaptionTransition *transition,WaterPhysics *physics,
+                         const WaterSettings *settings,WaterText messages[WATER_BODIES],
+                         WeatherCaptionMode desired,float seconds)
+{
+    if(transition->mode!=desired){
+        transition->opacity=fmaxf(0,transition->opacity-seconds/0.15f);
+        if(transition->opacity==0){
+            /* Commit the newest request at zero alpha, including its collision shape. */
+            water_captions_apply(physics,settings,messages,desired);
+            transition->mode=desired;
+            transition->entering=false;
+        }
+    }else if(transition->opacity<1){
+        const float duration=transition->entering?0.40f:0.25f;
+        transition->opacity=fminf(1,transition->opacity+seconds/duration);
     }
 }

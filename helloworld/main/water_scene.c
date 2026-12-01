@@ -5,11 +5,11 @@
 #include <stdlib.h>
 #define WIDTH 480
 #define HEIGHT 480
-static void draw_text(uint16_t *frame,const WaterText messages[WATER_BODIES],int index,const WaterBody *body)
+static void draw_text(uint16_t *frame,const WaterText *text,const WaterBody *body,unsigned opacity)
 {
     const float cs=cosf(body->angle),sn=sinf(body->angle);
     const float cx=body->x+body->half_height*sn,cy=body->y-body->half_height*cs;
-    const int width=messages[index].width,height=WATER_TEXT_HEIGHT;
+    const int width=text->width,height=WATER_TEXT_HEIGHT;
     const float hw=width*0.5f,hh=height*0.5f;
     const float ex=hw*fabsf(cs)+hh*fabsf(sn),ey=hw*fabsf(sn)+hh*fabsf(cs);
     const int x0=(int)fmaxf(0,floorf(cx-ex)),x1=(int)fminf(WIDTH,ceilf(cx+ex));
@@ -19,7 +19,7 @@ static void draw_text(uint16_t *frame,const WaterText messages[WATER_BODIES],int
         float u=dx*cs+dy*sn+hw,v=-dx*sn+dy*cs+hh;
         for(int x=x0;x<x1;++x,u+=cs,v-=sn){
             if(u<0||u>=width||v<0||v>=height)continue;
-            const unsigned alpha=messages[index].alpha[(int)v*width+(int)u];
+            const unsigned alpha=(text->alpha[(int)v*width+(int)u]*opacity+127)/255;
             if(alpha==0)continue;
             uint16_t *dst=frame+y*WIDTH+x;
             const uint16_t color=0xffff;
@@ -52,7 +52,11 @@ void water_scene_render(uint16_t *frame,const WaterSceneSnapshot *scene,
             for(int x=-span[row];x<=span[row];++x)dst[x]=abs(x)<=inner[row]?core:edge;
         }
     }
-    for(int i=0;i<scene->body_count;++i)draw_text(frame,messages,i,&scene->bodies[i]);
+    const float t=scene->caption_opacity;
+    const unsigned opacity=(unsigned)(255*t*t*(3-2*t)+0.5f);
+    if(opacity){
+        for(int i=0;i<scene->body_count;++i)draw_text(frame,&messages[i],&scene->bodies[i],opacity);
+    }
     water_reset_icon(frame,scene->reset_active,scene->reset_angle,scene->reset_ripple);
     water_settings_gear(frame,scene->gear_turn);
     float daylight=light.day_amount;
