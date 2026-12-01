@@ -53,9 +53,15 @@ void water_scene_render(uint16_t *frame,const WaterSceneSnapshot *scene,
         }
     }
     for(int i=0;i<scene->body_count;++i)draw_text(frame,messages,i,&scene->bodies[i]);
-    water_reset_icon(frame);
-    water_settings_gear(frame);
-    water_time_slider_render(frame,&scene->time_slider);
+    water_reset_icon(frame,scene->reset_active,scene->reset_angle,scene->reset_ripple);
+    water_settings_gear(frame,scene->gear_turn);
+    float daylight=light.day_amount;
+    if(!weather->valid){
+        const int64_t seconds=(now+weather->location.utc_offset)%86400;
+        /* Use the clock for the control colour while forecast times are unavailable. */
+        daylight=seconds>=6*3600&&seconds<18*3600?1:0;
+    }
+    water_time_slider_render(frame,&scene->time_slider,daylight);
     weather_render_clock(frame,weather,now);
     weather_render_info(frame,weather);
 }

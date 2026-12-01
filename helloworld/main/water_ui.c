@@ -35,6 +35,8 @@ static int caption_mode=-1;
 static WaterTimePolicy time_policy;
 static WaterTimeSlider time_slider;
 static uint64_t last_slider_ms;
+static uint64_t gear_open_at,reset_released_at;
+enum { GEAR_TURN_MS=160, RESET_RIPPLE_MS=420 };
 static WaterSettings settings;
 static WaterText messages[WATER_BODIES];
 static bool pointer_pressed;
@@ -110,12 +112,20 @@ static void on_pointer(esp_gsp_handle_t ui,int32_t x,int32_t y,bool pressed,void
 {
     (void)ui;(void)ctx;lock();
     if(reset_transition.active){
-        if(!pressed)water_reset_end(&reset_transition,&physics);
+        if(!pressed){
+            water_reset_end(&reset_transition,&physics);
+            reset_released_at=animation_clock_ms();
+        }
         pointer_pressed=pressed;
         unlock();
         return;
     }
-    if(settings.open||(!pointer_pressed&&pressed&&water_settings_gear_hit((int)x,(int)y))){
+    if(gear_open_at){
+        pointer_pressed=pressed;
+        unlock();
+        return;
+    }
+    if(settings.open){
         if(pressed&&!pointer_pressed&&water_settings_tap(&settings,(int)x,(int)y)){
             physics.damping=settings.viscosity;
             water_physics_set_particle_count(&physics,settings.particles);
@@ -125,14 +135,21 @@ static void on_pointer(esp_gsp_handle_t ui,int32_t x,int32_t y,bool pressed,void
         unlock();
         return;
     }
+    if(!pointer_pressed&&pressed&&water_settings_gear_hit((int)x,(int)y)){
+        gear_open_at=animation_clock_ms()+GEAR_TURN_MS;
+        pointer_pressed=true;
+        unlock();
+        return;
+    }
     if(water_time_slider_pointer(&time_slider,(int)x,(int)y,pressed,pressed&&!pointer_pressed)){
         water_physics_stop_attract(&physics);water_physics_release(&physics);
-        last_slider_ms=animation_clock_ms();
+        if(!pressed||!pointer_pressed)last_slider_ms=animation_clock_ms();
         pointer_pressed=pressed;settings.dirty=true;
         unlock();return;
     }
     if(pressed&&!pointer_pressed&&water_reset_hit((int)x,(int)y)){
         water_reset_begin(&reset_transition,&physics);
+        reset_released_at=0;
         pointer_pressed=true;
         unlock();
         return;
@@ -183,6 +200,10 @@ static void tick(esp_gsp_handle_t ui,void *ctx)
     const float elapsed=last_tick_ms?fminf(0.05f,(now-last_tick_ms)/1000.0f):0;
     last_tick_ms=now;
 #endif
+    if(gear_open_at&&slider_now>=gear_open_at){
+        gear_open_at=0;
+        water_settings_tap(&settings,WATER_GEAR_X,WATER_ACTION_Y);
+    }
     if(settings.open){
         if(settings.dirty){
             water_settings_render(&settings,frame);
@@ -202,6 +223,10 @@ static void tick(esp_gsp_handle_t ui,void *ctx)
     memcpy(scene.surface,physics.surface,sizeof scene.surface);
     scene.particle_count=physics.count;scene.body_count=physics.body_count;
     scene.time_slider=time_slider;
+    scene.reset_active=reset_transition.active;
+    scene.reset_angle=water_reset_angle(&reset_transition);
+    scene.reset_ripple=reset_released_at?fmaxf(0,1-(slider_now-reset_released_at)/(float)RESET_RIPPLE_MS):0;
+    scene.gear_turn=gear_open_at?1-(gear_open_at-slider_now)/(float)GEAR_TURN_MS:0;
     const int count=physics.count;
     for(int i=0;i<count;++i){
         const WaterParticle *p=&physics.particles[i];
@@ -228,6 +253,7 @@ esp_gsp_err_t water_ui_init(esp_gsp_handle_t ui)
     weather_started=weather_service_init();last_clock_minute=-1;
     memset(&time_policy,0,sizeof time_policy);
     memset(&time_slider,0,sizeof time_slider);last_slider_ms=0;
+    gear_open_at=reset_released_at=0;
     pointer_pressed=false;
     reset_transition.active=false;
     reset_animation();

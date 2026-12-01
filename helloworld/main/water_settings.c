@@ -1,4 +1,5 @@
 #include "water_settings.h"
+#include "water_control_color.h"
 #include "water_physics.h"
 #include "water_text_defaults.h"
 #include "weather_service.h"
@@ -375,27 +376,71 @@ static bool bottom_button_hit(int x,int y,int center_x)
 bool water_settings_gear_hit(int x,int y){return bottom_button_hit(x,y,WATER_GEAR_X);}
 bool water_reset_hit(int x,int y){return bottom_button_hit(x,y,WATER_RESET_X);}
 
-void water_reset_icon(uint16_t *frame)
+static void control_base(uint16_t *frame,int cx,bool active)
 {
     for(int y=-BUTTON_RADIUS;y<=BUTTON_RADIUS;++y)for(int x=-BUTTON_RADIUS;x<=BUTTON_RADIUS;++x){
         const int sq=x*x+y*y;
         if(sq>BUTTON_RADIUS*BUTTON_RADIUS)continue;
-        const bool arc=sq>=10*10&&sq<=13*13&&!(x>5&&y<0);
-        const bool arrow=x>=5&&x<=15&&y>=-10&&y<=-3&&y+10>=abs(x-10);
-        frame[(WATER_ACTION_Y+y)*SCREEN+WATER_RESET_X+x]=(arc||arrow)?0xffff:0x192a;
+        uint16_t *dst=&frame[(WATER_ACTION_Y+y)*SCREEN+cx+x];
+        const unsigned highlight=(unsigned)(BUTTON_RADIUS-y);
+        const uint16_t fill=water_control_rgb(8,21+highlight/2,36+highlight);
+        if(sq>=23*23){
+            const uint16_t rim=active?water_control_rgb(72,177,206):water_control_rgb(56,123,151);
+            *dst=water_control_blend(*dst,rim,y<0?208:156);
+        }else{
+            *dst=water_control_blend(*dst,fill,active?232:204);
+        }
     }
 }
 
-void water_settings_gear(uint16_t *frame)
+static void reset_ripples(uint16_t *frame,float opacity)
+{
+    const float age=1-opacity;
+    const float outer=24+13*age,inner=20+11*age;
+    const float outer2=outer*outer,inner2=inner*inner;
+    const int cy=WATER_ACTION_Y;
+    for(int y=cy-38;y<SCREEN&&y<=cy+38;++y)for(int x=0;x<=WATER_RESET_X+38;++x){
+        const int dx=x-WATER_RESET_X,dy=y-cy;
+        const int sq=dx*dx+dy*dy;
+        unsigned alpha=0;
+        if(fabsf(sq-outer2)<outer*1.6f)alpha=(unsigned)(172*opacity);
+        else if(inner>24&&fabsf(sq-inner2)<inner*1.3f)alpha=(unsigned)(95*opacity);
+        if(alpha)frame[y*SCREEN+x]=water_control_blend(frame[y*SCREEN+x],water_control_rgb(132,222,240),alpha);
+    }
+}
+
+void water_reset_icon(uint16_t *frame,bool active,float angle,float ripple)
+{
+    if(ripple>0)reset_ripples(frame,ripple);
+    control_base(frame,WATER_RESET_X,active);
+    const float cx=-sinf(angle),cy=-cosf(angle);
+    for(int y=-23;y<=23;++y)for(int x=-23;x<=23;++x){
+        const int sq=x*x+y*y;
+        const bool arc=sq>=10*10&&sq<=13*13&&!(x>5&&y<0);
+        const bool arrow=x>=5&&x<=15&&y>=-10&&y<=-3&&y+10>=abs(x-10);
+        uint16_t *dst=&frame[(WATER_ACTION_Y+y)*SCREEN+WATER_RESET_X+x];
+        if(arc||arrow)*dst=water_control_rgb(222,248,252);
+        else if(active&&sq>=19*19&&sq<=22*22){
+            const float ahead=x*cx+y*cy;
+            if(ahead>5)*dst=water_control_rgb(69,185,220);
+            if(ahead>17)*dst=water_control_rgb(174,240,252);
+        }
+    }
+}
+
+void water_settings_gear(uint16_t *frame,float turn)
 {
     const int cx=WATER_GEAR_X,cy=WATER_ACTION_Y;
-    for(int y=-BUTTON_RADIUS;y<=BUTTON_RADIUS;++y)for(int x=-BUTTON_RADIUS;x<=BUTTON_RADIUS;++x){
+    control_base(frame,cx,turn>0);
+    const float angle=turn*(2-turn)*0.98f;
+    const float cs=cosf(angle),sn=sinf(angle);
+    for(int y=-17;y<=17;++y)for(int x=-17;x<=17;++x){
         const int sq=x*x+y*y;
-        if(sq>BUTTON_RADIUS*BUTTON_RADIUS)continue;
-        const int ax=abs(x),ay=abs(y);
-        const bool tooth=((ax<=4||ay<=4)&&sq<=17*17)||(abs(ax-ay)<=3&&sq<=16*16);
+        if(sq>17*17||sq<6*6)continue;
+        const float ax=fabsf(x*cs+y*sn),ay=fabsf(y*cs-x*sn);
+        const bool tooth=ax<=3.0f||ay<=3.0f||(fabsf(ax-ay)<=3.4f&&sq<=16*16);
         const bool gear=sq>=6*6&&(sq<=13*13||tooth);
-        frame[(cy+y)*SCREEN+cx+x]=gear?0xffff:0x192a;
+        if(gear)frame[(cy+y)*SCREEN+cx+x]=y<=0?water_control_rgb(229,249,252):water_control_rgb(165,223,235);
     }
 }
 

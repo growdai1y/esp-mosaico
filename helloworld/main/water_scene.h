@@ -8,6 +8,8 @@ typedef struct {
     WaterBody bodies[WATER_BODIES];
     float surface[96];
     WaterTimeSlider time_slider;
+    bool reset_active;
+    float reset_angle,reset_ripple,gear_turn;
 } WaterSceneSnapshot;
 /* Shared by the hardware app, simulator and deterministic screenshot exporter. */
 void water_scene_render(uint16_t *frame,const WaterSceneSnapshot *scene,
