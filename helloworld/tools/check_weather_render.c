@@ -58,7 +58,15 @@ int main(void)
     if(!before||!after||abs((int)(before&31)-(int)(after&31))>2){
         fputs("FAIL: sky must blend continuously into water at the horizon\n",stderr);return 1;
     }
-    memcpy(clear,frame,sizeof frame);weather_render_clock(frame,&s,noon);weather_render_info(frame,&s);save("weather-noon");
+    weather_render_clock(frame,&s,noon);
+    weather_render_info(frame,&s);
+    memcpy(clear,frame,sizeof frame);
+    s.temperature_valid=true;s.temperature_c=-3.4f;
+    weather_render_sky(frame,&s,noon,0);weather_render_clock(frame,&s,noon);weather_render_info(frame,&s);
+    assert(memcmp(frame+11*480,clear+11*480,16*480*sizeof *frame)!=0);
+    assert(memcmp(frame+31*480,clear+31*480,449*480*sizeof *frame)==0);
+    save("weather-noon");
+    weather_render_sky(clear,&s,noon,0);
     s.code=63;s.cloud_cover=100;s.precipitation=3;s.wind_speed=5;s.wind_direction=270;
     weather_render_sky(frame,&s,noon,2);assert(memcmp(frame,clear,sizeof frame)!=0);
     weather_render_clock(frame,&s,noon);weather_render_info(frame,&s);save("weather-rain");

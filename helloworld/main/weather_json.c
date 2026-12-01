@@ -31,6 +31,8 @@ bool weather_parse_forecast(const char *json,WeatherSnapshot *out)
     ok=ok&&number(c,"precipitation",0,1000,&n);if(ok)s.precipitation=(float)n;
     ok=ok&&number(c,"wind_speed_10m",0,150,&n);if(ok)s.wind_speed=(float)n;
     ok=ok&&number(c,"wind_direction_10m",0,360,&n);if(ok)s.wind_direction=(float)n;
+    s.temperature_valid=number(c,"temperature_2m",-100,80,&n);
+    if(s.temperature_valid)s.temperature_c=(float)n;
     const cJSON *dates=cJSON_GetObjectItemCaseSensitive(d,"time"),*rises=cJSON_GetObjectItemCaseSensitive(d,"sunrise"),*sets=cJSON_GetObjectItemCaseSensitive(d,"sunset");
     const cJSON *phases=cJSON_GetObjectItemCaseSensitive(d,"moon_phase");
     const int count=cJSON_GetArraySize(dates);

@@ -40,10 +40,11 @@ int main(void)
     WeatherSnapshot parsed={.location=weather_default_location()};
     const char *forecast="{\"utc_offset_seconds\":32400,\"timezone\":\"Asia/Seoul\","
         "\"current\":{\"time\":1796007600,\"weather_code\":3,\"cloud_cover\":88,\"precipitation\":0,"
-        "\"wind_speed_10m\":4.5,\"wind_direction_10m\":270},\"daily\":{\"time\":[1795964400],"
+        "\"wind_speed_10m\":4.5,\"wind_direction_10m\":270,\"temperature_2m\":-3.4},\"daily\":{\"time\":[1795964400],"
         "\"sunrise\":[1795989600],\"sunset\":[1796025600],\"moon_phase\":[0.71]}}";
     assert(weather_parse_forecast(forecast,&parsed)&&parsed.valid&&parsed.day_count==1);
     assert(parsed.cloud_cover==88&&parsed.location.utc_offset==32400);
+    assert(parsed.temperature_valid&&fabsf(parsed.temperature_c+3.4f)<0.01f);
     assert(parsed.days[0].moon_phase_valid&&fabsf(parsed.days[0].moon_phase-0.71f)<0.0001f);
     WeatherSnapshot before=parsed;
     assert(!weather_parse_forecast("{\"current\":null}",&parsed));
@@ -55,6 +56,8 @@ int main(void)
     assert(weather_parse_locations("{\"results\":[{\"name\":\"bad\",\"latitude\":999,\"longitude\":0}]}",locations,5)==0);
     assert(weather_parse_locations("{}",locations,5)==0);
     char url[1024];
+    weather_forecast_url(&parsed.location,url,sizeof url);
+    assert(strstr(url,"temperature_2m")&&strstr(url,"temperature_unit=celsius"));
     assert(weather_search_url("동탄 &서울",url,sizeof url));
     assert(strstr(url,"%26")&&strstr(url,"%20")&&strstr(url,"%EB"));
     assert(!weather_search_url("a",url,sizeof url));

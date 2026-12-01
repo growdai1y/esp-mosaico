@@ -23,7 +23,7 @@ def render(folder):
 
     font = ImageFont.truetype(str(folder/'fonts/NotoSansKR-Regular.otf'), 24)
     atlas = bytearray()
-    codepoints = list(range(32,127)) + list(range(0x3131,0x3164)) + list(range(0xac00,0xd7a4))
+    codepoints = list(range(32,127)) + list(range(0x3131,0x3164)) + list(range(0xac00,0xd7a4)) + [0x2103]
     # 24×28 fixed cells, four pixels per byte, followed by a one-byte advance.
     for cp in codepoints:
         char = chr(cp)

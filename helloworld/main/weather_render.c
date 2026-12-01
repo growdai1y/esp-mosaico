@@ -107,11 +107,13 @@ void weather_render_clock(uint16_t *frame,const WeatherSnapshot *s,int64_t now)
 }
 void weather_render_info(uint16_t *frame,const WeatherSnapshot *s)
 {
-    char wind[64],location[200];
+    char conditions[80],wind[64],location[200];
+    if(s->valid&&s->temperature_valid)snprintf(conditions,sizeof conditions,"%s  %.1f℃",weather_condition(s->code),s->temperature_c);
+    else snprintf(conditions,sizeof conditions,"%s",s->valid?weather_condition(s->code):"날씨 확인 중");
     if(s->valid)snprintf(wind,sizeof wind,"%.1f m/s %s",s->wind_speed,s->wind_speed<0.1f?"무풍":weather_wind_name(s->wind_direction));
     else snprintf(wind,sizeof wind,"풍속 / 풍향 --");
     snprintf(location,sizeof location,"%s %s",s->location.area,s->location.name);
-    water_text_draw_right(frame,480-16,11,194,s->valid?weather_condition(s->code):"날씨 확인 중",16,0xffff);
+    water_text_draw_right(frame,480-16,11,194,conditions,16,0xffff);
     water_text_draw_right(frame,480-16,31,194,wind,15,0xbdf7);
     water_text_draw_right(frame,480-16,50,194,location,15,0xbdf7);
 }

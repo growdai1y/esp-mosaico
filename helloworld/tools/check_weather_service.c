@@ -31,7 +31,7 @@ int main(void)
 {
     assert(weather_service_init());weather_service_step();
     WeatherServiceState state;weather_service_get(&state);
-    assert(state.weather.valid&&requests==1);
+    assert(state.weather.valid&&!state.weather.temperature_valid&&requests==1);
     now+=1;weather_service_step();assert(requests==1);
     now+=600;fail=true;weather_service_step();weather_service_get(&state);
     assert(state.weather.valid&&requests==2); /* retain last good weather */

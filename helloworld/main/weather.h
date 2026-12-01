@@ -17,11 +17,11 @@ typedef struct {
     float moon_phase;
 } WeatherDay;
 typedef struct {
-    bool valid;
+    bool valid,temperature_valid;
     WeatherLocation location;
     int64_t observed, fetched;
     int code, cloud_cover;
-    float precipitation, wind_speed, wind_direction;
+    float precipitation, wind_speed, wind_direction,temperature_c;
     int day_count;
     WeatherDay days[WEATHER_DAYS];
 } WeatherSnapshot;

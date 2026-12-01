@@ -9,7 +9,7 @@
 #include <string.h>
 
 enum { SCREEN=480, GLYPH_W=24, GLYPH_H=28, BITMAP_BYTES=168, GLYPH_BYTES=169,
-       GLYPHS=95+51+11172, NO_FIELD=-1, WAVE, VISCOSITY, PARTICLES, MESSAGE_1,
+       CELSIUS_GLYPH=95+51+11172, GLYPHS=CELSIUS_GLYPH+1, NO_FIELD=-1, WAVE, VISCOSITY, PARTICLES, MESSAGE_1,
        REGION=MESSAGE_1+WATER_BODIES };
 static const uint8_t *glyphs;
 #ifdef ESP_PLATFORM
@@ -68,6 +68,7 @@ static const uint8_t *glyph(unsigned cp)
     if(cp>=32&&cp<127)index=cp-32;
     if(cp>=0x3131&&cp<=0x3163)index=95+cp-0x3131;
     if(cp>=0xac00&&cp<=0xd7a3)index=146+cp-0xac00;
+    if(cp==0x2103)index=CELSIUS_GLYPH;
     return glyphs+index*GLYPH_BYTES;
 }
 

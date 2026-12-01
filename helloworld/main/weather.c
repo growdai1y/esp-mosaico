@@ -150,8 +150,9 @@ void weather_clock(int64_t now,int offset,char *date,size_t ds,char *clock,size_
 void weather_forecast_url(const WeatherLocation *l,char *url,size_t capacity)
 {
     snprintf(url,capacity,"https://api.open-meteo.com/v1/forecast?latitude=%.6f&longitude=%.6f"
-        "&current=weather_code,cloud_cover,precipitation,wind_speed_10m,wind_direction_10m"
-        "&daily=sunrise,sunset,moon_phase&timezone=auto&timeformat=unixtime&wind_speed_unit=ms&past_days=1&forecast_days=3",l->latitude,l->longitude);
+        "&current=weather_code,cloud_cover,precipitation,wind_speed_10m,wind_direction_10m,temperature_2m"
+        "&daily=sunrise,sunset,moon_phase&timezone=auto&timeformat=unixtime&wind_speed_unit=ms"
+        "&temperature_unit=celsius&past_days=1&forecast_days=3",l->latitude,l->longitude);
 }
 bool weather_search_url(const char *query,char *url,size_t capacity)
 {
