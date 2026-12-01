@@ -17,7 +17,7 @@ int main(void)
     for(int i=0;i<4;++i)weather.days[i]=(WeatherDay){.date=midnight+(i-1)*86400,
         .sunrise=midnight+(i-1)*86400+6*3600,.sunset=midnight+(i-1)*86400+18*3600};
     WaterTimePolicy policy={0};WaterSettings settings;CHECK(water_settings_init(&settings));
-    CHECK(settings.wave==5&&settings.viscosity==5);
+    CHECK(settings.wave==2&&settings.viscosity==7);
     water_physics_init(&night);
     CHECK(water_time_policy_apply(&policy,&settings,&night,&weather,midnight+18*3600));
     CHECK(settings.wave==0&&settings.viscosity==10&&night.damping==10&&night.energy==0&&night.interaction_scale<=0.5f);
@@ -26,7 +26,7 @@ int main(void)
     CHECK(!water_time_policy_apply(&policy,&settings,&night,&weather,midnight+86400+4*3600));
     CHECK(settings.wave==3&&settings.viscosity==7);
     CHECK(water_time_policy_apply(&policy,&settings,&night,&weather,midnight+86400+6*3600));
-    CHECK(settings.wave==5&&settings.viscosity==5&&night.interaction_scale==1);
+    CHECK(settings.wave==2&&settings.viscosity==7&&night.damping==7&&night.interaction_scale==1);
     settings.wave=12;settings.viscosity=2;
     CHECK(!water_time_policy_apply(&policy,&settings,&night,&weather,midnight+86400+12*3600));
     CHECK(settings.wave==12&&settings.viscosity==2);

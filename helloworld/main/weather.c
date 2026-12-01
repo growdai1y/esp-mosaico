@@ -91,6 +91,18 @@ void weather_sky_colors(const WeatherSnapshot *s,int64_t now,uint8_t top[3],uint
         break;
     }
 }
+static bool celestial_position(int64_t now,int64_t rise,int64_t set,int radius,float *x,float *y)
+{
+    if(rise<=0||set<=rise)return false;
+    const double progress=(double)(now-rise)/(double)(set-rise);
+    /* Extend the same arc a short way below the horizon at both ends. */
+    if(progress< -0.1||progress>1.1)return false;
+    const double angle=3.141592653589793*progress;
+    *x=240-210*(float)cos(angle);
+    *y=WEATHER_HORIZON_Y-210*(float)sin(angle);
+    return *y-radius<WEATHER_HORIZON_Y;
+}
+
 void weather_visual(const WeatherSnapshot *s,int64_t now,WeatherVisual *v)
 {
     memset(v,0,sizeof *v);
@@ -101,13 +113,10 @@ void weather_visual(const WeatherSnapshot *s,int64_t now,WeatherVisual *v)
     v->rain=!v->snow&&((s->code>=51&&s->code<=67)||(s->code>=80&&s->code<=82)||s->code>=95||s->precipitation>0);
     if(v->rain||v->snow)v->rain_amount=fminf(1,0.2f+s->precipitation/6);
     const WeatherDay *d=local_day(s,now);
-    if(d&&now>=d->sunrise&&now<d->sunset){
-        const double angle=3.141592653589793*(double)(now-d->sunrise)/(double)(d->sunset-d->sunrise);
-        v->sun_visible=true;v->sun_x=240-210*(float)cos(angle);v->sun_y=240-210*(float)sin(angle);
-        v->daylight_progress=(float)((double)(now-d->sunrise)/(d->sunset-d->sunrise));
-        return;
-    }
-    if(!d||!d->moon_phase_valid)return;
+    if(!d)return;
+    v->daylight=now>=d->sunrise&&now<d->sunset;
+    v->sun_visible=celestial_position(now,d->sunrise,d->sunset,WEATHER_SUN_RAY_EXTENT,&v->sun_x,&v->sun_y);
+    if(!d->moon_phase_valid)return;
     v->moon_phase=d->moon_phase;
     for(int i=0;i+1<s->day_count&&i+1<WEATHER_DAYS;++i){
         if(&s->days[i]!=d||!s->days[i+1].moon_phase_valid)continue;
@@ -118,10 +127,10 @@ void weather_visual(const WeatherSnapshot *s,int64_t now,WeatherVisual *v)
     }
     for(int i=0;i+1<s->day_count&&i+1<WEATHER_DAYS;++i){
         const WeatherDay *before=&s->days[i],*after=&s->days[i+1];
-        if(before->sunset<=0||after->sunrise<=before->sunset||now<before->sunset||now>=after->sunrise)continue;
-        const double a=3.141592653589793*(double)(now-before->sunset)/(after->sunrise-before->sunset);
-        v->moon_visible=true;v->moon_x=240-210*(float)cos(a);v->moon_y=240-210*(float)sin(a);
-        return;
+        if(celestial_position(now,before->sunset,after->sunrise,WEATHER_MOON_RADIUS,&v->moon_x,&v->moon_y)){
+            v->moon_visible=true;
+            return;
+        }
     }
 }
 void weather_clock(int64_t now,int offset,char *date,size_t ds,char *clock,size_t cs)

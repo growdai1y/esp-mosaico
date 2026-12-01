@@ -5,6 +5,7 @@
 
 #define WEATHER_DAYS 4
 #define WEATHER_CANDIDATES 5
+enum { WEATHER_HORIZON_Y=240, WEATHER_SUN_RADIUS=18, WEATHER_MOON_RADIUS=18, WEATHER_SUN_RAY_EXTENT=32 };
 typedef struct {
     char name[96], area[96], timezone[64];
     double latitude, longitude;
@@ -25,9 +26,9 @@ typedef struct {
     WeatherDay days[WEATHER_DAYS];
 } WeatherSnapshot;
 typedef struct {
-    bool sun_visible, moon_visible, rain, snow;
+    bool daylight, sun_visible, moon_visible, rain, snow;
     float sun_x, sun_y, cloud_speed, cloud_amount, rain_amount;
-    float moon_x, moon_y, moon_phase, daylight_progress;
+    float moon_x, moon_y, moon_phase;
 } WeatherVisual;
 typedef enum { WEATHER_CAPTIONS_CONFIGURED, WEATHER_CAPTIONS_EVENING,
     WEATHER_CAPTIONS_SLEEP, WEATHER_CAPTIONS_DAWN } WeatherCaptionMode;

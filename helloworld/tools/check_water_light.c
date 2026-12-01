@@ -13,9 +13,11 @@ int main(void)
     WaterLight light;uint16_t core,edge,far,deep,full,crescent,cloud;
     water_light_init(&light,&s,midnight+12*3600,0);
     water_light_colors(&light,240,250,240,2,0,&core,&edge);
-    CHECK(!light.night&&core==0x1bff&&edge==0x0a34);
-    water_light_colors(&light,240,250,240,0.5f,0,&core,&edge);CHECK(core==0x1e7f);
-    water_light_colors(&light,240,250,240,2,1,&core,&edge);CHECK(core==0x4fdf);
+    CHECK(!light.night&&light.sun_strength>0);
+    CHECK((core>>11)>(0x1bff>>11)+4);
+    water_light_colors(&light,42,250,240,2,0,&far,&edge);CHECK(far==0x1bff&&edge==0x0a34);
+    water_light_colors(&light,42,250,240,0.5f,0,&core,&edge);CHECK(core==0x1e7f);
+    water_light_colors(&light,42,250,240,2,1,&core,&edge);CHECK(core==0x4fdf);
     water_light_init(&light,&s,midnight,0);CHECK(light.night);
     water_light_colors(&light,240,250,240,2,0,&full,&edge);
     water_light_colors(&light,440,250,240,2,0,&far,&edge);
@@ -54,6 +56,15 @@ int main(void)
     s.cloud_cover=0;
     const int boundaries[]={6*3600,18*3600};
     for(int k=0;k<2;++k){
+        for(int dt=-600;dt<=600;dt+=600){
+            water_light_init(&light,&s,midnight+boundaries[k]+dt,0);
+            CHECK(light.sun_strength>0&&light.moon_strength>0);
+            water_light_colors(&light,light.sun_x,250,240,2,0,&core,&edge);
+            water_light_colors(&light,240,250,240,2,0,&far,&deep);
+            CHECK((core>>11)>(far>>11)+2);
+            water_light_colors(&light,light.moon_x,250,240,2,0,&core,&edge);
+            CHECK(((core>>5)&63)>((far>>5)&63));
+        }
         for(int x=30;x<=450;x+=210){
             uint16_t previous=0,previous_edge=0;
             for(int dt=-60;dt<=60;++dt){
@@ -74,5 +85,5 @@ int main(void)
     CHECK(brightness(core)>brightness(night_far)&&brightness(core)<brightness(0x1bff));
     s.valid=false;water_light_init(&light,&s,midnight,0);
     water_light_colors(&light,240,250,240,2,0,&core,&edge);CHECK(core==0x1bff);
-    puts("PASS: exact daytime colours, dark nights, moving moonlight, depth/phase/cloud falloff and sunrise restoration");return 0;
+    puts("PASS: midday reflections, reflected sun and moon across the horizon, and depth/phase/cloud falloff");return 0;
 }

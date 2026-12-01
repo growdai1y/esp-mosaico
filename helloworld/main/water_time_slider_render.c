@@ -29,10 +29,12 @@ void water_time_slider_render(uint16_t *frame,const WaterTimeSlider *s)
         const int r=x*x+y*y;if(r>169)continue;
         pixel(frame,thumb+x,cy+y,r>121?0x192a:s->dragging?0xafff:0xffff);
     }
-    char text[64];const int minutes=(int)lroundf(fabsf(s->offset_seconds)/60);
-    if(!minutes)snprintf(text,sizeof text,"실시간");
-    else snprintf(text,sizeof text,"미리보기 %c%d:%02d",s->offset_seconds<0?'-':'+',minutes/60,minutes%60);
-    water_text_draw_center(frame,140,412,200,text,14,0xffff);
+    const int minutes=(int)lroundf(fabsf(s->offset_seconds)/60);
+    if(minutes){
+        char text[64];
+        snprintf(text,sizeof text,"미리보기 %c%d:%02d",s->offset_seconds<0?'-':'+',minutes/60,minutes%60);
+        water_text_draw_center(frame,140,412,200,text,14,0xffff);
+    }
     scale_label(frame,84,"-12h");
     scale_label(frame,240,"0");
     scale_label(frame,396,"+12h");

@@ -17,6 +17,28 @@ static void save(const char *name)
     FILE *f=fopen(path,"wb");assert(f);fprintf(f,"P6\n480 480\n255\n");
     for(int i=0;i<480*480;++i){const uint16_t c=frame[i];unsigned char rgb[]={((c>>11)*255/31),(((c>>5)&63)*255/63),((c&31)*255/31)};fwrite(rgb,1,3,f);}fclose(f);
 }
+static void check_horizon(const WeatherSnapshot *s,int64_t boundary,bool sunrise)
+{
+    const int offsets[]={-1800,-450,0,450,1800};
+    int previous_sun=0,previous_moon=0;
+    for(unsigned i=0;i<sizeof offsets/sizeof *offsets;++i){
+        weather_render_sky(frame,s,boundary+offsets[i],0);
+        int sun=0,moon=0;
+        for(int y=0;y<480;++y)for(int x=0;x<480;++x){
+            const uint16_t color=frame[y*480+x];
+            if(color!=0xfe68&&color!=0xfdc8&&color!=0xf77b)continue;
+            assert(y<WEATHER_HORIZON_Y);
+            sun+=color==0xfe68;
+            moon+=color==0xf77b;
+        }
+        if(i){
+            if(sunrise)assert(sun>previous_sun&&moon<previous_moon);
+            else assert(sun<previous_sun&&moon>previous_moon);
+        }
+        if(offsets[i]==0)assert(sun>350&&sun<550&&moon>300&&moon<550);
+        previous_sun=sun;previous_moon=moon;
+    }
+}
 int main(void)
 {
     WaterSettings settings;assert(water_settings_init(&settings));
@@ -44,18 +66,20 @@ int main(void)
     weather_render_sky(frame,&s,1796040000,2);assert(frame[30*480+240]==0);
     if(frame[470*480+100]!=0){fputs("FAIL: night water should stay dark\n",stderr);return 1;}
     weather_render_clock(frame,&s,1796040000);save("weather-night");
-    WeatherSnapshot lunar={.valid=true,.location={.utc_offset=32400},.day_count=2};
-    for(int i=0;i<2;++i)lunar.days[i]=(WeatherDay){.date=1795964400+(i-1)*86400,
+    WeatherSnapshot lunar={.valid=true,.location={.utc_offset=32400},.day_count=3};
+    for(int i=0;i<3;++i)lunar.days[i]=(WeatherDay){.date=1795964400+(i-1)*86400,
         .sunrise=1795964400+(i-1)*86400+6*3600,.sunset=1795964400+(i-1)*86400+18*3600,
         .moon_phase_valid=true,.moon_phase=0.25f};
     weather_render_sky(frame,&lunar,1795964400,0);
     if(frame[30*480+247]<0x8000||frame[30*480+233]>0x8000){fputs("FAIL: waxing quarter must illuminate the right half\n",stderr);return 1;}
-    for(int i=0;i<2;++i)lunar.days[i].moon_phase=0.75f;
+    for(int i=0;i<3;++i)lunar.days[i].moon_phase=0.75f;
     weather_render_sky(frame,&lunar,1795964400,0);
     if(frame[30*480+247]>0x8000||frame[30*480+233]<0x8000){fputs("FAIL: waning quarter must illuminate the left half\n",stderr);return 1;}
-    for(int i=0;i<2;++i)lunar.days[i].moon_phase=0.5f;
+    for(int i=0;i<3;++i)lunar.days[i].moon_phase=0.5f;
     weather_render_sky(frame,&lunar,1795964400,0);
     if(frame[30*480+247]<0x8000||frame[30*480+233]<0x8000){fputs("FAIL: full moon must illuminate both halves\n",stderr);return 1;}
+    check_horizon(&lunar,lunar.days[1].sunrise,true);
+    check_horizon(&lunar,lunar.days[1].sunset,false);
     settings.open=true;service.weather=s;
     water_settings_render(&settings,frame);weather_render_clock(frame,&s,noon);save("weather-settings");
     /* New weather button opens a separate region page without stealing a field. */

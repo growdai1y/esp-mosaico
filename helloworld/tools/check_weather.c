@@ -13,8 +13,9 @@ int main(void)
     weather_visual(&s,21600,&v);assert(v.sun_visible&&fabsf(v.sun_x-30)<0.01f&&fabsf(v.sun_y-240)<0.01f);
     weather_visual(&s,43200,&v);assert(v.sun_visible&&fabsf(v.sun_x-240)<0.01f&&fabsf(v.sun_y-30)<0.01f);
     weather_visual(&s,64799,&v);assert(v.sun_visible&&v.sun_x>449.9f&&v.sun_y<240);
-    weather_visual(&s,64800,&v);assert(!v.sun_visible);
-    weather_visual(&s,64801,&v);assert(!v.sun_visible);
+    weather_visual(&s,64800,&v);assert(v.sun_visible&&!v.daylight&&fabsf(v.sun_y-WEATHER_HORIZON_Y)<0.01f);
+    weather_visual(&s,64801,&v);assert(v.sun_visible&&v.sun_y>WEATHER_HORIZON_Y);
+    weather_visual(&s,64800+3600,&v);assert(!v.sun_visible);
     weather_visual(&s,86400+43200,&v);assert(!v.sun_visible);
     assert(v.cloud_speed>0);
     s.wind_direction=90;weather_visual(&s,43200,&v);assert(v.cloud_speed<0);

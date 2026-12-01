@@ -289,9 +289,9 @@ int main(void)
     assert(s.bodies[0].angle>0&&s.bodies[0].angular_velocity>0);
     puts("PASS: surface caption follows the slope");
     init_scene();
-    /* Keep the original strength-10 calibration independent of the user-
-       requested strength-5 startup preference. */
+    /* Hold the calibration inputs fixed across changes to startup preferences. */
     const int calibration_strength=10;s.energy=(float)calibration_strength;
+    s.damping=5;
     float drift_min[WATER_BODIES]={480,480,480},drift_max[WATER_BODIES]={0};
     float span_sum=0,span_peak=0,peak_y_step=0;
     int samples=0;
@@ -393,8 +393,8 @@ int main(void)
     puts("PASS: rectangles exchange velocity and bounce on impact");
 
     init_scene();s.energy=0;
-    /* This impact fixture needs fixed geometry, independent of the user's
-       editable greeting (the live default is exercised by the checks above). */
+    /* Keep the impact fixture's geometry and viscosity fixed. */
+    s.damping=5;
     water_physics_set_text_width(&s,0,impact_caption.width+6);
     water_physics_set_text_contact(&s,0,impact_caption.contact,impact_caption.width,WATER_TEXT_HEIGHT);
     WaterBody *floater=&s.bodies[0],*sinker=&s.bodies[2];

@@ -26,12 +26,14 @@ int main(void)
     CHECK(strcmp(weather_caption_text(WEATHER_CAPTIONS_DAWN),"오늘 하루도 Good!!")==0);
     CHECK(weather_caption_text(WEATHER_CAPTIONS_CONFIGURED)==NULL);
     WeatherVisual v;weather_visual(&s,midnight+18*3600,&v);
-    CHECK(!v.sun_visible&&v.moon_visible&&fabsf(v.moon_x-30)<0.01f&&fabsf(v.moon_y-240)<0.01f);
+    CHECK(!v.daylight&&v.sun_visible&&v.moon_visible&&fabsf(v.moon_x-30)<0.01f&&fabsf(v.moon_y-240)<0.01f);
     weather_visual(&s,midnight+24*3600+1800,&v);
     CHECK(v.moon_visible&&fabsf(v.moon_x-240)<0.01f&&fabsf(v.moon_y-30)<0.01f);
     weather_visual(&s,midnight+7*3600-1,&v);
     CHECK(v.moon_visible&&v.moon_x>449.9f);
-    weather_visual(&s,midnight+7*3600,&v);CHECK(v.sun_visible&&!v.moon_visible);
+    weather_visual(&s,midnight+7*3600,&v);CHECK(v.daylight&&v.sun_visible&&v.moon_visible);
+    weather_visual(&s,midnight+7*3600+600,&v);
+    CHECK(v.sun_y<WEATHER_HORIZON_Y&&v.moon_y>WEATHER_HORIZON_Y&&v.moon_visible);
     s.days[1].moon_phase=0.12f;weather_visual(&s,midnight+20*3600,&v);CHECK(v.moon_phase>0.1f&&v.moon_phase<0.51f);
     uint8_t top[3],horizon[3],next_top[3],next_horizon[3];
     weather_sky_colors(&s,midnight+7*3600+1800,top,horizon);CHECK(horizon[0]>horizon[2]);

@@ -8,7 +8,7 @@ bool water_time_policy_apply(WaterTimePolicy *p,WaterSettings *settings,WaterPhy
     }
     const WeatherCaptionMode mode=weather_caption_mode(weather,now);
     WeatherVisual visual;weather_visual(weather,now,&visual);
-    if(mode==WEATHER_CAPTIONS_CONFIGURED&&!visual.sun_visible)return false;
+    if(mode==WEATHER_CAPTIONS_CONFIGURED&&!visual.daylight)return false;
     const int64_t local=now+weather->location.utc_offset;
     const int64_t today=local/86400;
     if(mode!=WEATHER_CAPTIONS_CONFIGURED){
