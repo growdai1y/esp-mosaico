@@ -170,3 +170,32 @@ bool weather_search_url(const char *query,char *url,size_t capacity)
     }
     url[j]=0;return true;
 }
+
+/* Override for a private Photon deployment without changing app code. */
+#ifndef WEATHER_PLACES_BASE_URL
+#define WEATHER_PLACES_BASE_URL "https://photon.komoot.io"
+#endif
+bool weather_places_search_url(const char *query,char *url,size_t capacity)
+{
+    if(!query||!url||!capacity)return false;
+    const size_t n=strlen(query);bool visible=false;
+    if(n<2||n>=96)return false;
+    for(size_t i=0;i<n;++i)if((unsigned char)query[i]>' ')visible=true;
+    if(!visible)return false;
+    const char *prefix=WEATHER_PLACES_BASE_URL "/api/?limit=5&q=";
+    const size_t base=strlen(prefix);
+    if(capacity<base+n*3+1)return false;
+    memcpy(url,prefix,base);size_t j=base;const char hex[]="0123456789ABCDEF";
+    for(size_t i=0;i<n;++i){
+        const unsigned c=(unsigned char)query[i];
+        if((c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9')||c=='-'||c=='_'||c=='.'||c=='~')url[j++]=(char)c;
+        else{url[j++]='%';url[j++]=hex[c>>4];url[j++]=hex[c&15];}
+    }
+    url[j]=0;return true;
+}
+bool weather_places_reverse_url(double latitude,double longitude,char *url,size_t capacity)
+{
+    if(!url||!capacity||!isfinite(latitude)||!isfinite(longitude)||fabs(latitude)>90||fabs(longitude)>180)return false;
+    const int n=snprintf(url,capacity,WEATHER_PLACES_BASE_URL "/reverse?lat=%.6f&lon=%.6f&limit=1",latitude,longitude);
+    return n>=0&&(size_t)n<capacity;
+}

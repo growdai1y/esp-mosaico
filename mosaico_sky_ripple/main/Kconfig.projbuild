@@ -1,0 +1,10 @@
+menu "Sky Ripple"
+
+config WATER_WEATHER_ENDPOINT
+    string "Weather endpoint (Open-Meteo JSON format)"
+    default "https://api.open-meteo.com/v1/forecast"
+    help
+        Endpoint used by the background weather worker. Use HTTPS with the
+        built-in certificate bundle for actual device installations.
+
+endmenu

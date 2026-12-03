@@ -1,11 +1,13 @@
 idf_component_register(
     SRCS "app_main.c" "board_display.c" "water_ui.c" "water_settings.c" "water_physics.c" "water_reset.c"
          "weather.c" "weather_json.c" "weather_service.c" "weather_render.c" "weather_platform_esp.c" "water_scene.c" "water_captions.c" "water_light.c" "water_time_policy.c" "water_time_slider.c" "water_time_slider_render.c" "../third_party/cjson/cJSON.c"
-    INCLUDE_DIRS "." "../third_party/cjson"
-    PRIV_REQUIRES esp-mosaico-bsp esp-gsp esp_lcd esp_display_present log esp_timer esp_wifi esp_event esp_netif esp_http_client mbedtls nvs_flash
+         "weather_map.c" "weather_map_ui.c" "weather_map_service.c" "weather_map_cache.c" "weather_map_platform_esp.c" "../third_party/lodepng/lodepng.c"
+    INCLUDE_DIRS "." "../third_party/cjson" "../third_party/lodepng"
+    PRIV_REQUIRES esp-mosaico-bsp esp-gsp esp_lcd esp_display_present log esp_timer esp_wifi esp_event esp_netif esp_http_client mbedtls nvs_flash spiffs esp_partition
 )
 target_compile_options(${COMPONENT_LIB} PRIVATE -O3)
 target_compile_definitions(${COMPONENT_LIB} PRIVATE CJSON_NESTING_LIMIT=32)
+target_compile_definitions(${COMPONENT_LIB} PRIVATE WEATHER_MAP_ENABLED=1 LODEPNG_NO_COMPILE_ENCODER LODEPNG_NO_COMPILE_DISK LODEPNG_NO_COMPILE_ANCILLARY_CHUNKS LODEPNG_MAX_ALLOC=1048576)
 
 include("${CMAKE_CURRENT_LIST_DIR}/../tools/generate_scene.cmake")
 generate_scene("${CMAKE_BINARY_DIR}/generated-ui")

@@ -1,0 +1,23 @@
+{
+  "screen": "water",
+  "w": 480,
+  "h": 480,
+  "screen_bg": "#081828",
+  "font": "fonts/DejaVuSans-Bold.ttf",
+  "default_font_size": 26,
+  "swipe": false,
+  "objects": [
+    {
+      "type": "image",
+      "parent": -1,
+      "name": "liquid",
+      "x": 0,
+      "y": 0,
+      "w": 480,
+      "h": 480,
+      "image": "backdrop.png",
+      "codec": "lossless",
+      "bind": "liquid"
+    }
+  ]
+}

@@ -101,6 +101,7 @@ void weather_render_sky(uint16_t *frame,const WeatherSnapshot *s,int64_t now,dou
 }
 void weather_render_clock(uint16_t *frame,const WeatherSnapshot *s,int64_t now)
 {
+    if(!s->valid&&!s->location.timezone[0])return;
     char date[64],clock[64];weather_clock(now,s->location.utc_offset,date,sizeof date,clock,sizeof clock);
     water_text_draw(frame,16,11,156,date,16,0xbdf7);
     water_text_draw(frame,16,31,156,clock,17,0xffff);

@@ -77,3 +77,87 @@ int weather_parse_locations(const char *json,WeatherLocation *out,int capacity)
     }
     cJSON_Delete(root);return count;
 }
+
+static const char *property(const cJSON *object,const char *key)
+{
+    const cJSON *v=cJSON_GetObjectItemCaseSensitive(object,key);
+    return cJSON_IsString(v)&&v->valuestring[0]?v->valuestring:NULL;
+}
+static void utf8_copy(char *out,size_t capacity,const char *text)
+{
+    if(!capacity)return;
+    size_t n=strlen(text);if(n>=capacity)n=capacity-1;
+    /* A cut immediately before a continuation byte splits its code point. */
+    while(n&&((unsigned char)text[n]&0xc0)==0x80)--n;
+    memcpy(out,text,n);out[n]=0;
+}
+static void join_properties(const cJSON *properties,const char *const *keys,int count,char *out,size_t capacity)
+{
+    const char *used[10];int used_count=0;out[0]=0;
+    for(int i=0;i<count;++i){
+        const char *value=property(properties,keys[i]);if(!value)continue;
+        bool duplicate=false;
+        for(int j=0;j<used_count;++j)if(strcmp(value,used[j])==0)duplicate=true;
+        if(duplicate)continue;
+        used[used_count++]=value;
+        size_t n=strlen(out);if(n+1>=capacity)break;
+        const bool separator=n>0;if(separator)out[n++]=' ';
+        utf8_copy(out+n,capacity-n,value);
+        if(!out[n]&&separator)out[n-1]=0;
+    }
+}
+static bool parse_properties(const cJSON *properties,WeatherAddress *address)
+{
+    if(!cJSON_IsObject(properties))return false;
+    static const char *const keys[]={"state","county","city","district","locality","street","housenumber","name"};
+    WeatherAddress parsed={0};
+    join_properties(properties,keys,8,parsed.text,sizeof parsed.text);
+    join_properties(properties,keys,5,parsed.area,sizeof parsed.area);
+    const char *name=property(properties,"name");
+    if(!name)name=property(properties,"street");
+    if(!name)name=property(properties,"city");
+    if(!name)name=property(properties,"locality");
+    if(!name)name=property(properties,"state");
+    if(name)utf8_copy(parsed.name,sizeof parsed.name,name);
+    if(!parsed.text[0]||!parsed.name[0])return false;
+    *address=parsed;return true;
+}
+static bool place_coordinates(const cJSON *feature,double *latitude,double *longitude)
+{
+    const cJSON *geometry=cJSON_GetObjectItemCaseSensitive(feature,"geometry");
+    const char *type=property(geometry,"type");
+    const cJSON *coordinates=cJSON_GetObjectItemCaseSensitive(geometry,"coordinates");
+    if(!type||strcmp(type,"Point")||!cJSON_IsArray(coordinates)||cJSON_GetArraySize(coordinates)<2)return false;
+    const cJSON *lon=cJSON_GetArrayItem(coordinates,0),*lat=cJSON_GetArrayItem(coordinates,1);
+    if(!cJSON_IsNumber(lon)||!cJSON_IsNumber(lat)||!isfinite(lon->valuedouble)||!isfinite(lat->valuedouble)||
+       fabs(lon->valuedouble)>180||fabs(lat->valuedouble)>90)return false;
+    *latitude=lat->valuedouble;*longitude=lon->valuedouble;return true;
+}
+int weather_parse_places(const char *json,WeatherLocation *out,int capacity)
+{
+    if(!json||!out||capacity<0)return -1;
+    cJSON *root=cJSON_ParseWithOpts(json,NULL,true);if(!root)return -1;
+    const cJSON *features=cJSON_GetObjectItemCaseSensitive(root,"features");
+    if(!cJSON_IsArray(features)){cJSON_Delete(root);return -1;}
+    int count=0;const cJSON *feature;
+    cJSON_ArrayForEach(feature,features){
+        if(count>=capacity)break;
+        WeatherLocation location={0};
+        if(!place_coordinates(feature,&location.latitude,&location.longitude))continue;
+        WeatherAddress address;
+        if(!parse_properties(cJSON_GetObjectItemCaseSensitive(feature,"properties"),&address))continue;
+        strcpy(location.name,address.name);strcpy(location.area,address.area);
+        out[count++]=location;
+    }
+    cJSON_Delete(root);return count;
+}
+bool weather_parse_place_address(const char *json,WeatherAddress *address)
+{
+    if(!json||!address)return false;
+    cJSON *root=cJSON_ParseWithOpts(json,NULL,true);if(!root)return false;
+    const cJSON *features=cJSON_GetObjectItemCaseSensitive(root,"features");
+    const cJSON *first=cJSON_IsArray(features)?cJSON_GetArrayItem(features,0):NULL;
+    double latitude,longitude;
+    const bool ok=place_coordinates(first,&latitude,&longitude)&&parse_properties(cJSON_GetObjectItemCaseSensitive(first,"properties"),address);
+    cJSON_Delete(root);return ok;
+}

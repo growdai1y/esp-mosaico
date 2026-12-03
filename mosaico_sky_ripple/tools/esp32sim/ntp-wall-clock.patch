@@ -1,0 +1,20 @@
+--- a/esp-soc/src/net.rs
++++ b/esp-soc/src/net.rs
+@@ -220,9 +220,14 @@
+     #[allow(clippy::identity_op, reason = "the zero leap-indicator field remains visible in the packed header")]
+     fn ntp(&mut self, q: &[u8], src: &[u8; 6], sip: &[u8; 4], dip: &[u8; 4], sport: u16) -> Vec<Vec<u8>> {
+         if q.len() < 48 { return Vec::new(); }
+-        let now_us = self.now_us;
+-        let epoch = *self.epoch_us.get_or_insert_with(|| (crate::host::unix_time_ms() * 1000).saturating_sub(now_us));
+-        let now = std::time::Duration::from_micros(epoch.saturating_add(now_us));
++        let now = if cfg!(target_arch = "wasm32") && self.epoch_us.is_none() {
++            // Browser pacing can skip emulated time after a slow slice or hidden tab.
++            std::time::Duration::from_millis(crate::host::unix_time_ms())
++        } else {
++            let now_us = self.now_us;
++            let epoch = *self.epoch_us.get_or_insert_with(|| (crate::host::unix_time_ms() * 1000).saturating_sub(now_us));
++            std::time::Duration::from_micros(epoch.saturating_add(now_us))
++        };
+         let secs = (now.as_secs() + 2_208_988_800) as u32;               // seconds since 1900
+         let frac = ntp_fraction(now.subsec_nanos());
+         let mut r = vec![0u8; 48];

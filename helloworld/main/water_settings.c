@@ -50,6 +50,14 @@ void water_settings_close_font(void)
     glyphs=NULL;
 }
 
+void water_settings_begin_map_search(WaterSettings *s)
+{
+    s->open=s->dirty=s->weather_page=s->map_search=true;
+    s->map_page=false;s->field=REGION;
+    s->input[0]=0;s->keyboard=2;
+    s->initial=s->vowel=-1;s->final=0;s->error=NULL;
+}
+
 static unsigned next_cp(const char **p)
 {
     const unsigned char *s=(const unsigned char *)*p;
@@ -224,7 +232,7 @@ static bool save_field(WaterSettings *s)
     if(!s->input[0])return false;
     char *end;
     if(s->field==REGION){
-        if(!weather_service_search(s->input))return false;
+        if(!(s->map_search?weather_service_search_places(s->input):weather_service_search(s->input)))return false;
     }else if(s->field>=MESSAGE_1){
         memcpy(s->messages[s->field-MESSAGE_1],s->input,sizeof s->input);
     }else if(s->field==VISCOSITY){
@@ -270,9 +278,22 @@ bool water_settings_tap(WaterSettings *s,int x,int y)
     }
     s->dirty=true;
     if(s->field==NO_FIELD){
-        if(y<72&&x>=360){if(s->weather_page)s->weather_page=false;else s->open=false;return false;}
+        if(y<72&&x>=360){
+            if(s->map_search){s->map_search=false;s->map_page=true;s->error=NULL;}
+            else if(s->weather_page)s->weather_page=false;
+            else s->open=false;
+            return false;
+        }
         if(s->weather_page){
-            if(y>=135&&y<183&&x>=20&&x<460){
+            if(s->map_search){
+                if(y>=135&&y<183&&x>=20&&x<460)water_settings_begin_map_search(s);
+                else if(y>=259&&y<434&&x>=20&&x<460&&weather_service_select((y-259)/35)){
+                    s->map_search=false;s->map_page=true;
+                }
+                return false;
+            }
+            if(y>=135&&y<183&&x>=240&&x<460){s->map_page=true;}
+            else if(y>=135&&y<183&&x>=20&&x<230){
                 s->field=REGION;s->input[0]=0;s->keyboard=2;
                 s->initial=s->vowel=-1;s->final=0;s->error=NULL;
             }else if(y>=195&&y<240&&x>=20&&x<230)weather_service_refresh();
@@ -281,7 +302,7 @@ bool water_settings_tap(WaterSettings *s,int x,int y)
             }
             return false;
         }
-        if(y<72&&x>=270&&x<355){s->weather_page=true;return false;}
+        if(y<72&&x>=270&&x<355){water_settings_begin_map_search(s);return false;}
         if(y>=78&&y<78+(MESSAGE_1+WATER_BODIES)*64&&x>=20&&x<460){
             s->field=(y-78)/64;
             value_string(s,s->field,s->input);
@@ -292,7 +313,11 @@ bool water_settings_tap(WaterSettings *s,int x,int y)
         }
         return false;
     }
-    if(y<72&&x>=360){s->field=NO_FIELD;return false;}
+    if(y<72&&x>=360){
+        s->field=NO_FIELD;
+        if(s->map_search){s->map_search=false;s->map_page=true;s->error=NULL;}
+        return false;
+    }
     s->error=NULL;
     if(y>=420&&y<466){
         if(x>=350){
@@ -451,11 +476,26 @@ void water_settings_render(const WaterSettings *s,uint16_t *frame)
     if(s->field==NO_FIELD){
         if(s->weather_page){
             static WeatherServiceState weather;weather_service_get(&weather);
+            if(s->map_search){
+                label(frame,170,23,185,"지도 검색",28,0xffff,false);
+                button(frame,365,16,93,45,"뒤로",0x2249);
+                label(frame,24,79,430,s->input,25,0xffff,false);
+                label(frame,24,109,430,"검색 결과를 선택하면 지도로 이동합니다",17,0x9dfb,false);
+                button(frame,20,135,440,48,"다시 검색",0x2249);
+                label(frame,24,210,430,weather.search_status,19,0x9dfb,false);
+                for(int i=0;i<weather.candidate_count;++i){
+                    char name[200];snprintf(name,sizeof name,"%s  %s",weather.candidates[i].name,weather.candidates[i].area);
+                    button(frame,20,259+i*35,440,31,name,0x2249);
+                }
+                label(frame,24,446,430,"OpenStreetMap / Photon",17,0x9dfb,false);
+                return;
+            }
             label(frame,190,23,165,"날씨",28,0xffff,false);
             button(frame,365,16,93,45,"뒤로",0x2249);
             label(frame,24,79,430,weather.weather.location.name,25,0xffff,false);
             label(frame,24,109,430,weather.status,17,0x9dfb,false);
-            button(frame,20,135,440,48,"지역 검색",0x2249);
+            button(frame,20,135,210,48,"지역 검색",0x2249);
+            button(frame,240,135,220,48,"지도 선택",0x2249);
             button(frame,20,195,210,44,"지금 갱신",0x2249);
             label(frame,240,205,215,"Open-Meteo",17,0x9dfb,false);
             for(int i=0;i<weather.candidate_count;++i){
@@ -479,7 +519,7 @@ void water_settings_render(const WaterSettings *s,uint16_t *frame)
         }
         return;
     }
-    label(frame,190,23,165,s->field==REGION?"지역 검색":labels[s->field],23,0xffff,false);
+    label(frame,190,23,165,s->field==REGION?(s->map_search?"지도 검색":"지역 검색"):labels[s->field],23,0xffff,false);
     button(frame,365,16,93,45,"취소",0x2249);
     rect(frame,20,80,345,52,0x1128);
     char edit[WATER_MESSAGE_BYTES];
@@ -490,7 +530,7 @@ void water_settings_render(const WaterSettings *s,uint16_t *frame)
     char wave_hint[32];
     snprintf(wave_hint,sizeof wave_hint,"0~%d 정수",WATER_WAVE_MAX);
     const char *hint=s->field==PARTICLES?"640~1200 정수":s->field==VISCOSITY?"0~10 사이 숫자":
-        s->field==WAVE?wave_hint:s->field==REGION?"국내 도시명 입력 후 적용 / 동탄 지원":"한글 / 영문 / 숫자 / 기호";
+        s->field==WAVE?wave_hint:s->field==REGION?(s->map_search?"도시명 또는 지명 입력 후 적용":"국내 도시명 입력 후 적용 / 동탄 지원"):"한글 / 영문 / 숫자 / 기호";
     label(frame,22,145,435,s->error?s->error:hint,19,s->error?0xfbe0:0x9dfb,false);
     for(int i=0;i<40;++i){
         const unsigned cp=keyboard_key(s,i);

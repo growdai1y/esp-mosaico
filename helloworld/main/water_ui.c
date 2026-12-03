@@ -13,6 +13,8 @@
 #include "water_settings.h"
 #include "weather_service.h"
 #include "weather_render.h"
+#include "weather_map_ui.h"
+#include "weather_map_service.h"
 #include <time.h>
 #ifndef ESP_PLATFORM
 #include "gsp_sim_bridge.h"
@@ -43,6 +45,7 @@ static bool pointer_pressed;
 static WaterReset reset_transition;
 static WeatherServiceState weather_view;
 static bool weather_started;
+static WeatherMapUi map_ui;
 static int64_t last_clock_minute=-1;
 
 static uint64_t animation_clock_ms(void)
@@ -119,10 +122,20 @@ static void on_pointer(esp_gsp_handle_t ui,int32_t x,int32_t y,bool pressed,void
         return;
     }
     if(settings.open){
+        if(settings.map_page){
+            const WeatherMapUiEvent event=weather_map_ui_pointer(&map_ui,(int)x,(int)y,pressed);
+            if(event==WEATHER_MAP_UI_CLOSE)settings.map_page=false;
+            else if(event==WEATHER_MAP_UI_SEARCH)water_settings_begin_map_search(&settings);
+            settings.dirty=true;pointer_pressed=pressed;unlock();return;
+        }
         if(pressed&&!pointer_pressed&&water_settings_tap(&settings,(int)x,(int)y)){
             physics.damping=settings.viscosity;
             water_physics_set_particle_count(&physics,settings.particles);
             water_captions_apply(&physics,&settings,messages,captions.mode);
+        }
+        if(settings.map_page){
+            weather_service_get(&weather_view);
+            settings.map_page=weather_map_ui_open(&map_ui,&weather_view.weather.location,weather_started);
         }
         pointer_pressed=pressed;
         unlock();
@@ -199,6 +212,11 @@ static void tick(esp_gsp_handle_t ui,void *ctx)
         water_settings_tap(&settings,WATER_GEAR_X,WATER_ACTION_Y);
     }
     if(settings.open){
+        if(settings.map_page){
+            weather_map_ui_render(&map_ui,frame);
+            unlock();
+            (void)esp_gsp_canvas_invalidate(ui,GSP_HELLO_BIND_WATER_SURFACE);return;
+        }
         if(settings.dirty){
             water_settings_render(&settings,frame);
             weather_render_clock(frame,&weather_view.weather,display_time);
@@ -269,6 +287,7 @@ esp_gsp_err_t water_ui_init(esp_gsp_handle_t ui)
 void water_ui_deinit(esp_gsp_handle_t ui)
 {
     if(timer){(void)esp_gsp_timer_delete(ui,timer);timer=NULL;}
+    if(weather_started)weather_map_service_close();
     if(weather_started){weather_service_shutdown();weather_started=false;}
 #ifdef ESP_PLATFORM
     if(worker){vTaskDelete(worker);worker=NULL;}

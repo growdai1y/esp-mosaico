@@ -12,6 +12,9 @@ typedef struct {
     int utc_offset;
 } WeatherLocation;
 typedef struct {
+    char text[384], name[96], area[96];
+} WeatherAddress;
+typedef struct {
     int64_t date, sunrise, sunset;
     bool moon_phase_valid;
     float moon_phase;
@@ -41,6 +44,10 @@ int weather_parse_locations(const char *json,WeatherLocation *out,int capacity);
 bool weather_location_valid(const WeatherLocation *location);
 void weather_forecast_url(const WeatherLocation *location,char *url,size_t capacity);
 bool weather_search_url(const char *query,char *url,size_t capacity);
+bool weather_places_search_url(const char *query,char *url,size_t capacity);
+bool weather_places_reverse_url(double latitude,double longitude,char *url,size_t capacity);
+int weather_parse_places(const char *json,WeatherLocation *out,int capacity);
+bool weather_parse_place_address(const char *json,WeatherAddress *address);
 const char *weather_condition(int code);
 const char *weather_wind_name(float direction);
 WeatherCaptionMode weather_caption_mode(const WeatherSnapshot *s,int64_t now);

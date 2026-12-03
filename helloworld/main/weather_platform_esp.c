@@ -16,6 +16,7 @@
 #include <string.h>
 #include <stdio.h>
 #include <time.h>
+#include <stdatomic.h>
 #ifndef CONFIG_MOSAICO_WEATHER_WIFI
 #define CONFIG_MOSAICO_WEATHER_WIFI 0
 #endif
@@ -26,16 +27,20 @@ static esp_netif_t *station;
 static esp_event_handler_instance_t wifi_handler,ip_handler;
 static bool wifi_initialized,wifi_registered,ip_registered,wifi_started,sntp_started,nvs_ready;
 static void (*iteration)(void);
+static atomic_uint connection_revision;
 enum { CONNECTED=1, STOP=2 };
 static void wifi_event(void *ctx,esp_event_base_t base,int32_t id,void *data)
 {
     (void)ctx;(void)data;
     if(base==WIFI_EVENT&&(id==WIFI_EVENT_STA_START||id==WIFI_EVENT_STA_DISCONNECTED)){
         xEventGroupClearBits(events,CONNECTED);esp_wifi_connect();
-    }else if(base==IP_EVENT&&id==IP_EVENT_STA_GOT_IP){xEventGroupSetBits(events,CONNECTED);}
+    }else if(base==IP_EVENT&&id==IP_EVENT_STA_GOT_IP){
+        atomic_fetch_add(&connection_revision,1);xEventGroupSetBits(events,CONNECTED);
+    }
 }
 bool weather_platform_init(void)
 {
+    atomic_store(&connection_revision,0);
     mutex=xSemaphoreCreateMutex();done=xSemaphoreCreateBinary();events=xEventGroupCreate();
     if(!mutex||!done||!events){weather_platform_stop();return false;}
     nvs_ready=nvs_flash_init()==ESP_OK;
@@ -96,6 +101,11 @@ void weather_platform_stop(void)
 void weather_platform_lock(void){xSemaphoreTake(mutex,portMAX_DELAY);}
 void weather_platform_unlock(void){xSemaphoreGive(mutex);}
 int64_t weather_platform_now(void){return (int64_t)time(NULL);}
+bool weather_platform_online(void)
+{
+    return events&&(xEventGroupGetBits(events)&CONNECTED)&&time(NULL)>=1577836800;
+}
+unsigned weather_platform_connection_revision(void){return atomic_load(&connection_revision);}
 const char *weather_platform_connection(void)
 {
     if(!CONFIG_MOSAICO_WEATHER_WIFI||!CONFIG_MOSAICO_WIFI_SSID[0])return "Wi-Fi 설정 필요";
@@ -107,6 +117,7 @@ char *weather_platform_http(const char *url)
 {
     if(!(xEventGroupGetBits(events)&CONNECTED)||time(NULL)<1577836800)return NULL;
     const esp_http_client_config_t config={.url=url,.crt_bundle_attach=esp_crt_bundle_attach,
+        .user_agent="Mosaico-Weather/1.0 (+https://github.com/growdai1y/esp-mosaico)",
         .timeout_ms=8000,.buffer_size=2048,.keep_alive_enable=false};
     esp_http_client_handle_t client=esp_http_client_init(&config);if(!client)return NULL;
     char *body=NULL;bool ok=false;size_t used=0;

@@ -16,7 +16,7 @@ typedef struct {
 } WaterText;
 
 typedef struct {
-    bool open, dirty, weather_page;
+    bool open, dirty, weather_page, map_page, map_search;
     int field, keyboard, initial, vowel, final;
     int particles;
     int32_t wave;
@@ -27,6 +27,7 @@ typedef struct {
 } WaterSettings;
 
 bool water_settings_init(WaterSettings *s);
+void water_settings_begin_map_search(WaterSettings *s);
 void water_settings_close_font(void);
 bool water_settings_tap(WaterSettings *s,int x,int y);
 void water_settings_render(const WaterSettings *s,uint16_t *frame);

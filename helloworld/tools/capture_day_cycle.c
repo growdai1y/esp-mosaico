@@ -12,6 +12,7 @@ static uint16_t frame[480*480];
 /* The exporter has no network or worker; all data/time is explicit input. */
 void weather_service_get(WeatherServiceState *s){memset(s,0,sizeof *s);}
 bool weather_service_search(const char *q){(void)q;return false;}
+bool weather_service_search_places(const char *q){(void)q;return false;}
 bool weather_service_select(int i){(void)i;return false;}
 void weather_service_refresh(void){}
 static bool save(const char *folder,const char *name)

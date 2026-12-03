@@ -31,6 +31,8 @@ void weather_platform_stop(void)
 void weather_platform_lock(void){EnterCriticalSection(&mutex);}
 void weather_platform_unlock(void){LeaveCriticalSection(&mutex);}
 int64_t weather_platform_now(void){return (int64_t)time(NULL);}
+bool weather_platform_online(void){return true;}
+unsigned weather_platform_connection_revision(void){return 0;}
 const char *weather_platform_connection(void){return "날씨 연결 실패 / 다시 시도 중";}
 char *weather_platform_http(const char *url)
 {
@@ -38,7 +40,7 @@ char *weather_platform_http(const char *url)
     if(!MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,url,-1,wide,2048))return NULL;
     URL_COMPONENTS parts={.dwStructSize=sizeof parts,.lpszHostName=host,.dwHostNameLength=256,.lpszUrlPath=path,.dwUrlPathLength=1800};
     if(!WinHttpCrackUrl(wide,0,0,&parts)||parts.nScheme!=INTERNET_SCHEME_HTTPS)return NULL;
-    HINTERNET session=WinHttpOpen(L"Mosaico-Weather/1.0",WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,NULL,NULL,0);
+    HINTERNET session=WinHttpOpen(L"Mosaico-Weather/1.0 (+https://github.com/growdai1y/esp-mosaico)",WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,NULL,NULL,0);
     HINTERNET connection=NULL,request=NULL;char *body=NULL;bool ok=false;size_t used=0;
     if(!session)goto done;
     WinHttpSetTimeouts(session,5000,5000,5000,5000);

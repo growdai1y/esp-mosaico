@@ -17,12 +17,11 @@ dependencies:
     - name: espressif/esp_lcd_touch_cst9220
       version: ^0.1
     - name: espressif/spi_nand_flash
-      override_path: ../espressif__spi_nand_flash
       public: true
-      version: ==1.4.4
+      version: ^1.3.0
     - name: espressif/esp_codec_dev
       public: true
-      version: ~2.0.0-beta5
+      version: ~1.6
     - name: espressif/button
       public: true
       version: ^4
@@ -34,9 +33,9 @@ dependencies:
       version: 1.1.0
     - name: espressif/bq27220
       public: true
-      version: ^0.2
+      version: ^0.1.1~1
     source:
-      path: C:/dev/esp-mosaico/esp-mosaico-bsp/components/esp-mosaico-bsp
+      path: ../../espressif/esp-mosaico-vibe/submodule/esp-mosaico-bsp/components/esp-mosaico-bsp
       type: local
     targets:
     - esp32s31
@@ -74,7 +73,7 @@ dependencies:
       type: service
     version: 1.1.0
   espressif/bq27220:
-    component_hash: 5d7a7fa94c02f1a1483e321cb0fb0b6a23e226ba3424734bffbe486d6919938d
+    component_hash: 6f216c63304baed177cd70bdb1654223e55dfbf3ff5a272d793eed3e3be15e6d
     dependencies:
     - name: espressif/cmake_utilities
       registry_url: https://components.espressif.com
@@ -83,14 +82,14 @@ dependencies:
     - name: espressif/i2c_bus
       registry_url: https://components.espressif.com
       require: public
-      version: ^1.5
+      version: ^1.4
     - name: idf
       require: private
       version: '>=4.4'
     source:
       registry_url: https://components.espressif.com/
       type: service
-    version: 0.2.0
+    version: 0.1.3
   espressif/button:
     component_hash: 26345e8700d3c6435925f9a8f246d224f9c1b99f937c243fe400844eec514b4a
     dependencies:
@@ -116,11 +115,12 @@ dependencies:
       type: service
     version: 0.5.3
   espressif/dhara:
+    component_hash: a02e736788aaadff982b4f8d88167cc6aa5158a19624523c86e7cbe97bac85c3
     dependencies: []
     source:
-      path: C:/dev/esp-mosaico/esp-mosaico-bsp/components/espressif__dhara
-      type: local
-    version: 1.1.0
+      registry_url: https://components.espressif.com
+      type: service
+    version: 1.1.1
   espressif/esp-gsp:
     component_hash: 595b3b435cc42c830dae327de8944a4d78002133ca9c013729fa04b777c63945
     dependencies:
@@ -155,21 +155,15 @@ dependencies:
     - esp32c6
     version: 1.5.1
   espressif/esp_codec_dev:
-    component_hash: 59036ca9e5dccffef1c54ae28361536c87f0fbacad709d1c2192831b0111a2e5
+    component_hash: 4779f31a3ba3f9b38aee1afe6ccb9ba8f6108dc3a6e77d39d7d714e9a215371b
     dependencies:
-    - name: espressif/usb_host_uac
-      registry_url: https://components.espressif.com
-      require: private
-      rules:
-      - if: target in [esp32s2, esp32s3, esp32s31, esp32p4, esp32h4]
-      version: ^1.5.0
     - name: idf
       require: private
-      version: '>=5.4.4,!=5.5.0,!=5.5.1,!=5.5.2'
+      version: '>=4.0'
     source:
       registry_url: https://components.espressif.com/
       type: service
-    version: 2.0.0-beta5
+    version: 1.6.2
   espressif/esp_display_present:
     component_hash: cfac3f4d34acee563812957c93a2710d198b0705e30fd69722c632213420cd74
     dependencies:
@@ -266,62 +260,18 @@ dependencies:
       type: service
     version: 1.5.2
   espressif/spi_nand_flash:
+    component_hash: 78e926c4f83ad83e26959a28d24ae160f74244a3f680472e2b4a9a7c5ae88700
     dependencies:
     - name: espressif/dhara
-      override_path: ../espressif__dhara
-      require: public
-      version: ==1.1.0
-    - name: idf
-      require: public
-      version: '>=5.0'
-    source:
-      path: C:/dev/esp-mosaico/esp-mosaico-bsp/components/espressif__spi_nand_flash
-      type: local
-    version: 1.4.4
-  espressif/usb:
-    component_hash: 5bcbf1bde509faef0750bbae5595b38e91cbbbd9aa0e3d308be64f9279b78aa0
-    dependencies:
-    - name: idf
-      require: private
-      version: '>=5.5.3'
-    source:
-      registry_url: https://components.espressif.com
-      type: service
-    targets:
-    - esp32s2
-    - esp32s3
-    - esp32s31
-    - esp32p4
-    - esp32h4
-    - linux
-    version: 1.6.1
-  espressif/usb_host_uac:
-    component_hash: 02f7e669b4dae033347e4523acaed4b8c402290a887878d396811c4bee47cc46
-    dependencies:
-    - name: espressif/cmake_utilities
       registry_url: https://components.espressif.com
       require: private
-      version: 0.5.*
+      version: 1.*
     - name: idf
       require: private
       version: '>=5.0'
-    - name: espressif/usb
-      registry_url: https://components.espressif.com
-      require: public
-      rules:
-      - if: idf_version >=6.0
-      - if: target not in ["linux"]
-      version: ^1.0.0
     source:
-      registry_url: https://components.espressif.com
+      registry_url: https://components.espressif.com/
       type: service
-    targets:
-    - esp32s2
-    - esp32s3
-    - esp32s31
-    - esp32p4
-    - esp32h4
-    - linux
     version: 1.5.0
   idf:
     source:
@@ -331,6 +281,6 @@ direct_dependencies:
 - esp-mosaico-bsp
 - espressif/esp-gsp
 - idf
-manifest_hash: d839b69b4f96c332def81111e04cb85b47710de77aea1588163657ea43b0563b
+manifest_hash: 3472202f650d18b6bcbac5e524cbadfbee486c9a9973fb4bb6cae0e740e50861
 target: esp32s31
 version: 3.0.0

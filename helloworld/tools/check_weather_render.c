@@ -7,9 +7,29 @@
 #include <string.h>
 static uint16_t frame[480*480],clear[480*480];
 static WeatherServiceState service;
+static char search_query[WATER_MESSAGE_BYTES];
+static bool place_search;
 void weather_service_get(WeatherServiceState *out){*out=service;}
-bool weather_service_search(const char *query){return query[0]!=0;}
-bool weather_service_select(int index){return index==0;}
+bool weather_service_search(const char *query)
+{
+    if(!query[0])return false;
+    place_search=false;
+    snprintf(search_query,sizeof search_query,"%s",query);
+    service.candidate_count=0;service.searching=true;
+    snprintf(service.search_status,sizeof service.search_status,"지역 검색 중");
+    return true;
+}
+bool weather_service_search_places(const char *query)
+{
+    const bool accepted=weather_service_search(query);place_search=true;return accepted;
+}
+bool weather_service_select(int index)
+{
+    if(index<0||index>=service.candidate_count)return false;
+    const WeatherLocation location=service.candidates[index];
+    memset(&service.weather,0,sizeof service.weather);service.weather.location=location;
+    return true;
+}
 void weather_service_refresh(void){}
 static void save(const char *name)
 {
@@ -39,9 +59,83 @@ static void check_horizon(const WeatherSnapshot *s,int64_t boundary,bool sunrise
         previous_sun=sun;previous_moon=moon;
     }
 }
+static void check_map_search(WaterSettings *settings)
+{
+    const WeatherSnapshot previous=service.weather;
+    settings->map_page=true;settings->dirty=false;settings->error="previous error";
+    snprintf(settings->input,sizeof settings->input,"previous input");
+    water_settings_begin_map_search(settings);
+    if(!settings->open||!settings->weather_page||!settings->map_search||settings->map_page||
+       settings->field!=6||settings->keyboard!=2||settings->input[0]||
+       settings->initial!=-1||settings->vowel!=-1||settings->final||settings->error||!settings->dirty){
+        fputs("FAIL: map search must open a clean Korean place keyboard and suspend the map\n",stderr);exit(1);
+    }
+    /* Compose 동탄 through the same touch keyboard used by the device. */
+    water_settings_tap(settings,125,220);water_settings_tap(settings,260,270);
+    water_settings_tap(settings,125,270);water_settings_tap(settings,35,325);
+    water_settings_tap(settings,350,270);water_settings_tap(settings,80,270);
+    assert(water_settings_tap(settings,400,445));
+    assert(strcmp(search_query,"동탄")==0);
+    if(!place_search){fputs("FAIL: map search must include named places, not only cities\n",stderr);exit(1);}
+    assert(settings->map_search&&!settings->map_page&&settings->weather_page&&settings->field==-1);
+    assert(memcmp(&service.weather,&previous,sizeof previous)==0);
+    /* Search is asynchronous: empty and out-of-range rows must keep results open. */
+    water_settings_tap(settings,100,270);
+    assert(settings->map_search&&!settings->map_page);
+    service.searching=false;service.candidate_count=2;
+    service.candidates[0]=weather_default_location();
+    service.candidates[1]=(WeatherLocation){.latitude=35.1796,.longitude=129.0756,.utc_offset=32400};
+    snprintf(service.candidates[1].name,sizeof service.candidates[1].name,"부산");
+    snprintf(service.candidates[1].area,sizeof service.candidates[1].area,"대한민국");
+    snprintf(service.candidates[1].timezone,sizeof service.candidates[1].timezone,"Asia/Seoul");
+    snprintf(service.search_status,sizeof service.search_status,"지역을 선택하세요");
+    water_settings_render(settings,frame);save("weather-map-search");
+    assert(frame[135*480+20]==0x2249&&frame[195*480+20]==0x0863);
+    assert(frame[259*480+20]==0x2249&&frame[294*480+20]==0x2249);
+    water_settings_tap(settings,100,420);
+    assert(settings->map_search&&!settings->map_page);
+    water_settings_tap(settings,100,310);
+    assert(!settings->map_search&&settings->map_page&&settings->weather_page);
+    assert(service.weather.location.latitude==35.1796&&service.weather.location.longitude==129.0756);
+
+    /* A fresh search can switch to English and retry from its results. */
+    water_settings_begin_map_search(settings);
+    water_settings_tap(settings,40,445);assert(settings->keyboard==0);
+    water_settings_tap(settings,80,270);water_settings_tap(settings,395,220);
+    assert(water_settings_tap(settings,400,445));
+    assert(strcmp(search_query,"so")==0);
+    water_settings_tap(settings,100,155);
+    assert(settings->map_search&&!settings->map_page&&settings->field==6&&settings->keyboard==2&&!settings->input[0]);
+    const WeatherSnapshot selected=service.weather;
+    water_settings_tap(settings,400,35);
+    assert(!settings->map_search&&settings->map_page&&settings->field==-1);
+    assert(memcmp(&service.weather,&selected,sizeof selected)==0);
+
+    water_settings_begin_map_search(settings);
+    water_settings_tap(settings,40,445);water_settings_tap(settings,35,220);
+    assert(water_settings_tap(settings,400,445));
+    water_settings_tap(settings,400,35);
+    assert(!settings->map_search&&settings->map_page&&settings->weather_page);
+    assert(memcmp(&service.weather,&selected,sizeof selected)==0);
+
+    /* Ordinary weather-region selection continues to stay on its weather page. */
+    settings->map_page=false;
+    water_settings_tap(settings,100,155);
+    assert(!settings->map_search&&settings->field==6);
+    water_settings_tap(settings,40,445);water_settings_tap(settings,35,220);
+    assert(water_settings_tap(settings,400,445));
+    assert(!place_search);
+    service.candidate_count=1;service.candidates[0]=weather_default_location();
+    water_settings_tap(settings,100,270);
+    assert(!settings->map_search&&!settings->map_page&&settings->weather_page&&settings->field==-1);
+}
 int main(void)
 {
     WaterSettings settings;assert(water_settings_init(&settings));
+    WeatherSnapshot provisional={.location={.latitude=37.2,.longitude=127.1}};
+    for(int i=0;i<480*480;++i)frame[i]=clear[i]=0x1234;
+    weather_render_clock(frame,&provisional,1796007600);
+    if(memcmp(frame,clear,sizeof frame)!=0){fputs("FAIL: unconfirmed timezone must not display a local clock\n",stderr);return 1;}
     WeatherSnapshot s={.valid=true,.location={.utc_offset=32400},.day_count=1,
         .days={{.date=1795964400,.sunrise=1795986000,.sunset=1796029200}}};
     const int64_t noon=1796007600;
@@ -90,10 +184,18 @@ int main(void)
     check_horizon(&lunar,lunar.days[1].sunset,false);
     settings.open=true;service.weather=s;
     water_settings_render(&settings,frame);weather_render_clock(frame,&s,noon);save("weather-settings");
-    /* New weather button opens a separate region page without stealing a field. */
-    water_settings_tap(&settings,310,35);assert(settings.weather_page&&settings.field==-1);
+    /* Weather settings now starts with a place search for the map. */
+    water_settings_tap(&settings,310,35);
+    if(!settings.weather_page||!settings.map_search||settings.field!=6||settings.keyboard!=2){
+        fputs("FAIL: the weather settings button must start map place search\n",stderr);return 1;
+    }
+    water_settings_tap(&settings,400,35);assert(settings.map_page&&!settings.map_search);
+    settings.map_page=false;
     water_settings_render(&settings,frame);weather_render_clock(frame,&s,noon);save("weather-region");
+    water_settings_tap(&settings,350,155);assert(settings.map_page);
+    settings.map_page=false;
     water_settings_tap(&settings,100,155);assert(settings.field==6);
     water_settings_render(&settings,frame);weather_render_clock(frame,&s,noon);save("weather-region-edit");
-    water_settings_close_font();puts("PASS: sky/clock layers and weather settings; wrote six visual fixtures");return 0;
+    check_map_search(&settings);
+    water_settings_close_font();puts("PASS: sky/clock layers, weather settings, and map place search; wrote seven visual fixtures");return 0;
 }

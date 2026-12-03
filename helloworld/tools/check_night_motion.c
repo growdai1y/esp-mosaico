@@ -8,6 +8,7 @@
 static WaterPhysics day,night;
 void weather_service_get(WeatherServiceState *s){memset(s,0,sizeof *s);}
 bool weather_service_search(const char *q){(void)q;return false;}
+bool weather_service_search_places(const char *q){(void)q;return false;}
 bool weather_service_select(int i){(void)i;return false;}
 void weather_service_refresh(void){}
 int main(void)

@@ -8,6 +8,7 @@ static WaterPhysics physics;
 static WaterText text[WATER_BODIES],expected;
 void weather_service_get(WeatherServiceState *s){memset(s,0,sizeof *s);}
 bool weather_service_search(const char *query){(void)query;return false;}
+bool weather_service_search_places(const char *query){(void)query;return false;}
 bool weather_service_select(int index){(void)index;return false;}
 void weather_service_refresh(void){}
 int main(void)
