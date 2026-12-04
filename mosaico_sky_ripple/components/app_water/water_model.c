@@ -174,13 +174,19 @@ void water_state_sample_gravity(water_state_t *state, int gravity_x, int gravity
     const float seconds = elapsed_ms * 0.001f;
     float rate = 0.0f;
     /* A nearly face-up display has no reliable down direction in its own plane. */
-    const bool valid = (int64_t)gravity_x * gravity_x + (int64_t)gravity_y * gravity_y >= 180 * 180;
+    /* Hysteresis prevents almost-flat noise from repeatedly acquiring a heading. */
+    const int threshold = state->has_gravity ? 160 : 240;
+    const bool valid = (int64_t)gravity_x * gravity_x + (int64_t)gravity_y * gravity_y >= threshold * threshold;
     if (valid) {
         const float angle = atan2f(gravity_x, gravity_y);
         if (state->has_gravity) {
             rate = wrap_angle(angle - state->gravity_target) / seconds;
         }
         state->gravity_target = angle;
+    } else {
+        /* There is no physical in-plane down when flat. Restore the default
+         * presentation without treating that visual return as a real spin. */
+        state->gravity_target = 0.0f;
     }
     state->has_gravity = valid;
     /* Differentiate the filtered board angle rate to avoid amplifying sensor jitter. */

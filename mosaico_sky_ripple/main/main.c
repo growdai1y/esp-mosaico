@@ -4,6 +4,8 @@
 #include "bsp/imu.h"
 #include "esp_iris.h"
 #include "esp_log.h"
+#include "esp_timer.h"
+#include <math.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "iris_ota_support.h"
@@ -12,6 +14,7 @@
 #include "ui_bundle.h"
 #include "water_network_time.h"
 #include "water_weather.h"
+#include "water_gravity.h"
 
 static const char *TAG = "mosaico_sky_ripple";
 
@@ -31,16 +34,35 @@ static void prepare_water(esp_gsp_handle_t ui, void *ctx)
 static void sample_tilt(void *ctx)
 {
     app_water_handle_t app = ctx;
+    water_gravity_t gravity = {0};
+    int64_t previous = esp_timer_get_time();
+    int64_t next_log = previous;
+    TickType_t wake = xTaskGetTickCount();
     while (true) {
         float x, y, z;
+        const int64_t now = esp_timer_get_time();
+        const float seconds = (now - previous) * 0.000001f;
+        previous = now;
         if (bsp_imu_get_accel(&x, &y, &z) == ESP_OK) {
-            /* The accelerometer reports the reaction opposite to gravity. */
-            app_water_set_gravity(app, (int)(-x * 1000.0f), (int)(-y * 1000.0f));
-            vTaskDelay(pdMS_TO_TICKS(20));
+            float gx = NAN, gy = NAN, gz = NAN;
+            if (bsp_imu_get_gyro(&gx, &gy, &gz) != ESP_OK) {
+                gx = gy = gz = NAN;
+            }
+            const bool valid = water_gravity_sample(&gravity, x, y, z, gx, gy, gz, seconds);
+            int screen_x, screen_y;
+            water_gravity_screen(&gravity, &screen_x, &screen_y);
+            app_water_set_gravity(app, valid ? screen_x : 0, valid ? screen_y : 0);
+            if (now >= next_log) {
+                ESP_LOGI(TAG, "IMU accel_g=(%.3f,%.3f,%.3f) gyro_dps=(%.1f,%.1f,%.1f) down=(%.3f,%.3f,%.3f) screen_mg=(%d,%d) valid=%d",
+                         (double)x, (double)y, (double)z, (double)gx, (double)gy, (double)gz,
+                         (double)gravity.x, (double)gravity.y, (double)gravity.z, screen_x, screen_y, valid);
+                next_log = now + 2000000;
+            }
         } else {
+            gravity.ready = false;
             app_water_set_gravity(app, 0, 0);
-            vTaskDelay(pdMS_TO_TICKS(1000));
         }
+        vTaskDelayUntil(&wake, pdMS_TO_TICKS(20));
     }
 }
 

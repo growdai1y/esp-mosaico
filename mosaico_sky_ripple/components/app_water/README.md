@@ -6,7 +6,7 @@ a frame every 30 ms. A 96-point damped surface drives 1,200 tracers and up to
 clip region. The controller is registered before the LCD's first frame. It redraws
 the union of the old and new water bounds during animation. With the display
 upright, clouds and the water surface share the clipped renderer even when
-spray reaches the sky. Touch creates ripples without generating spray when
+spray reaches the sky. Touch creates ripples and spray even when
 the view is tilted. Tilted frames cast the water layer only into screen
 spans that can contain water or spray. The sky and clock are redrawn when they change.
 
@@ -17,7 +17,10 @@ clock once SNTP succeeds. The Sun and Moon use Schlyter's low-precision orbits a
 coordinates from Seoul. The lunar limb uses the Sun's apparent direction and
 the Moon's illuminated fraction. The BSP IMU supplies in-plane gravity. The water settles perpendicular to the gravity projection
 and responds with damped waves. Changes in the direction measured by the
-accelerometer provide the angular rate and acceleration. Fast turns drive a
+filtered gravity estimate provide the angular rate and acceleration. Below a
+0.16 g in-plane projection, the surface returns to its default presentation;
+it needs 0.24 g to acquire a direction again. This avoids retaining an upside-down
+surface on a nearly flat display. Fast turns drive a
 larger wave across the tank that rebounds and settles after the turn.
 The sky, clock and controls stay in screen coordinates as the water moves in
 front of the sky. The Sun and Moon follow full projected orbits, including the

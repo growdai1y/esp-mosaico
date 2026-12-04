@@ -571,14 +571,14 @@ static void on_touch(esp_gsp_handle_t ui, int32_t x, int32_t y, bool pressed, vo
         app->water_gesture = scene_y >= WATER_SKY_ROWS;
         app->last_x = scene_x;
         if (app->water_gesture) {
-            water_state_disturb(&app->water, scene_x, 800, !app->layered_water);
+            water_state_disturb(&app->water, scene_x, 800, true);
         }
     } else if (pressed && app->water_gesture && x >= 0 && x < WATER_WIDTH) {
         const int dx = scene_x - app->last_x;
         if (dx >= 5 || dx <= -5) {
             const int distance = dx < 0 ? -dx : dx;
             water_state_disturb(&app->water, scene_x, 150 + distance * 8,
-                                !app->layered_water && distance >= 22);
+                                distance >= 22);
             app->touch_tilt = dx * 18;
             app->last_x = scene_x;
         }
