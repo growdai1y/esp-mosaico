@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "water_weather.h"
+#include "esp_log.h"
+#include "nvs.h"
+
+#ifndef MOSAICO_ESP32SIM_WEATHER
 #include "water_network_time.h"
 
 #include <math.h>
@@ -11,11 +15,9 @@
 #include "vendor/jsmn/jsmn.h"
 #include "esp_crt_bundle.h"
 #include "esp_http_client.h"
-#include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
-#include "nvs.h"
 
 enum {
     REFRESH_MS = 15 * 60 * 1000,
@@ -25,8 +27,6 @@ enum {
 };
 
 static const char *const TAG = "water_weather";
-static const char *const NAMESPACE = "water_weather";
-static const char *const LOCATION_KEY = "location";
 static portMUX_TYPE lock = portMUX_INITIALIZER_UNLOCKED;
 static TaskHandle_t worker_handle;
 static water_location_t selected;
@@ -113,16 +113,10 @@ static bool number(const char *json, const jsmntok_t *tokens, int count, int obj
     return true;
 }
 
-#ifdef MOSAICO_ESP32SIM_WEATHER
-#define WATER_WEATHER_ENDPOINT "http://mosaico-weather.test/__weather_current"
-#else
-#define WATER_WEATHER_ENDPOINT CONFIG_WATER_WEATHER_ENDPOINT
-#endif
-
 static bool fetch(water_location_t location, water_weather_t *result)
 {
     char url[288];
-    snprintf(url, sizeof(url), WATER_WEATHER_ENDPOINT
+    snprintf(url, sizeof(url), CONFIG_WATER_WEATHER_ENDPOINT
              "?latitude=%.4f&longitude=%.4f&current=weather_code,temperature_2m,wind_speed_10m,wind_direction_10m"
              "&wind_speed_unit=ms",
              (double)location.lat / WATER_LOCATION_SCALE, (double)location.lon / WATER_LOCATION_SCALE);
@@ -208,6 +202,13 @@ static void run(void *unused)
     }
 }
 
+#else
+static const char *const TAG = "water_weather";
+#endif
+
+static const char *const NAMESPACE = "water_weather";
+static const char *const LOCATION_KEY = "location";
+
 water_location_t water_weather_load(void)
 {
     water_location_t result = {375665, 1269780};
@@ -227,21 +228,28 @@ water_location_t water_weather_load(void)
 
 void water_weather_start(water_location_t location)
 {
+#ifdef MOSAICO_ESP32SIM_WEATHER
+    (void)location;
+    ESP_LOGI(TAG, "Using built-in sample weather");
+#else
     portENTER_CRITICAL(&lock);
     selected = location;
     portEXIT_CRITICAL(&lock);
     if (xTaskCreate(run, "water_weather", 8192, NULL, 2, &worker_handle) != pdPASS) {
         ESP_LOGW(TAG, "Unable to start the weather task");
     }
+#endif
 }
 
 void water_weather_select(water_location_t location)
 {
+#ifndef MOSAICO_ESP32SIM_WEATHER
     portENTER_CRITICAL(&lock);
     selected = location;
     updated_ms = 0;
     ++generation;
     portEXIT_CRITICAL(&lock);
+#endif
     nvs_handle_t nvs;
     esp_err_t err = nvs_open(NAMESPACE, NVS_READWRITE, &nvs);
     if (err == ESP_OK) {
@@ -260,13 +268,25 @@ void water_weather_select(water_location_t location)
         ESP_LOGI(TAG, "Weather region saved");
 #endif
     }
+#ifndef MOSAICO_ESP32SIM_WEATHER
     if (worker_handle) {
         xTaskNotifyGive(worker_handle);
     }
+#endif
 }
 
 bool water_weather_read(water_location_t location, water_weather_t *out)
 {
+#ifdef MOSAICO_ESP32SIM_WEATHER
+    (void)location;
+    *out = (water_weather_t){
+        .code = 2,
+        .temperature_tenths = 185,
+        .wind_tenths = 32,
+        .wind_degrees = 270,
+    };
+    return true;
+#else
     if (!water_network_ready()) {
         return false;
     }
@@ -278,4 +298,5 @@ bool water_weather_read(water_location_t location, water_weather_t *out)
     }
     portEXIT_CRITICAL(&lock);
     return available;
+#endif
 }

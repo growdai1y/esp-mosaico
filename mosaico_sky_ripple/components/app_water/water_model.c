@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "water_state.h"
 
+#include <math.h>
 #include <string.h>
 
 enum {
     WATER_LEVEL = 267,
     WATER_MAX_WAVE = 44 * WATER_FIXED,
     WATER_MAX_SPEED = 10 * WATER_FIXED,
+    WATER_MAX_SLOSH = 190,
 };
 
 static int clamp(int value, int lower, int upper)
@@ -27,16 +29,20 @@ static void update_surface(water_state_t *state)
 {
     state->surface_min = WATER_HEIGHT;
     state->surface_max = 0;
+    const int top_room = state->water_level - 45;
+    const int bottom_room = WATER_HEIGHT - 14 - state->water_level;
+    const int room = top_room < bottom_room ? top_room : bottom_room;
+    const int total_tilt = state->tilt + lroundf(state->slosh * WATER_FIXED);
     for (int sample = 0; sample < WATER_SAMPLES; ++sample) {
         const int x_start = sample * WATER_SAMPLE_WIDTH;
         const int current = state->height[sample];
         const int next = sample + 1 < WATER_SAMPLES ? state->height[sample + 1] : current;
         for (int j = 0; j < WATER_SAMPLE_WIDTH; ++j) {
             const int x = x_start + j;
-            const int slope = state->tilt * (x - WATER_WIDTH / 2) / (WATER_WIDTH / 2);
+            const int slope = total_tilt * (2 * x - (WATER_WIDTH - 1)) / (WATER_WIDTH - 1);
             const int wave = current + (next - current) * j / WATER_SAMPLE_WIDTH;
-            const int y = clamp(WATER_LEVEL + (slope + wave) / WATER_FIXED,
-                                WATER_SKY_ROWS + 18, WATER_HEIGHT - 65);
+            const int y = clamp(state->water_level + (slope + wave) / WATER_FIXED,
+                                state->water_level - room, state->water_level + room);
             state->surface[x] = (uint16_t)y;
             if (y < state->surface_min) {
                 state->surface_min = y;
@@ -67,7 +73,10 @@ static void index_tracers(water_state_t *state)
 void water_state_init(water_state_t *state)
 {
     memset(state, 0, sizeof(*state));
+    state->constellation_style = water_constellation_defaults;
     state->random = 0x9571432fu;
+    state->water_level = WATER_LEVEL;
+    state->roll_cos = WATER_VIEW_FIXED;
     for (int i = 0; i < WATER_TRACERS; ++i) {
         const uint32_t random = random_next(state);
         water_tracer_t *tracer = &state->tracers[i];
@@ -77,6 +86,7 @@ void water_state_init(water_state_t *state)
         tracer->drift = (uint8_t)(random >> 24);
     }
     update_surface(state);
+    state->visual_top = state->surface_min;
     index_tracers(state);
     water_state_disturb(state, WATER_WIDTH / 3, 2 * WATER_FIXED, false);
 }
@@ -143,24 +153,96 @@ static void step_spray(water_state_t *state)
         const int x = drop->x / WATER_FIXED;
         const int y = drop->y / WATER_FIXED;
         const bool hits_water = x >= 0 && x < WATER_WIDTH && y >= state->surface[x];
-        if (x < 0 || x >= WATER_WIDTH || y - drop->size < WATER_SKY_ROWS || hits_water) {
+        if (x < 0 || x >= WATER_WIDTH || y + drop->size < 0 || hits_water) {
             drop->life = 0;
         }
     }
 }
 
-void water_state_step(water_state_t *state, int tilt_per_mille)
+static float wrap_angle(float angle)
 {
-    const int old_tilt = state->tilt;
-    const int tilt = clamp(tilt_per_mille, -1000, 1000) * WATER_FIXED * 72 / 1000;
+    const float pi = 3.14159265358979323846f;
+    return angle > pi ? angle - 2 * pi : angle < -pi ? angle + 2 * pi : angle;
+}
+
+void water_state_sample_gravity(water_state_t *state, int gravity_x, int gravity_y,
+                                unsigned elapsed_ms)
+{
+    if (elapsed_ms == 0) {
+        return;
+    }
+    const float seconds = elapsed_ms * 0.001f;
+    float rate = 0.0f;
+    /* A nearly face-up display has no reliable down direction in its own plane. */
+    const bool valid = (int64_t)gravity_x * gravity_x + (int64_t)gravity_y * gravity_y >= 180 * 180;
+    if (valid) {
+        const float angle = atan2f(gravity_x, gravity_y);
+        if (state->has_gravity) {
+            rate = wrap_angle(angle - state->gravity_target) / seconds;
+        }
+        state->gravity_target = angle;
+    }
+    state->has_gravity = valid;
+    /* Differentiate the filtered board angle rate to avoid amplifying sensor jitter. */
+    rate = fminf(18.0f, fmaxf(-18.0f, rate));
+    const float change = (rate - state->spin_rate) * fminf(0.55f, seconds * 14.0f);
+    state->spin_rate += change;
+    state->spin_acceleration = change / seconds;
+}
+
+static void step_gravity(water_state_t *state)
+{
+    const float error = wrap_angle(state->gravity_target - state->gravity_angle);
+    float velocity = state->roll_velocity * 0.73f + error * 0.038f;
+    velocity = fminf(0.12f, fmaxf(-0.12f, velocity));
+    if (fabsf(error) < 0.002f && fabsf(velocity) < 0.001f) {
+        state->gravity_angle = state->gravity_target;
+        velocity = 0;
+    } else {
+        state->gravity_angle = wrap_angle(state->gravity_angle + velocity);
+    }
+    state->roll_velocity = velocity;
+    const float sine = sinf(state->gravity_angle);
+    const float cosine = cosf(state->gravity_angle);
+    const float extent = fabsf(sine) + fabsf(cosine);
+    state->roll_sin = lroundf(sine * WATER_VIEW_FIXED / extent);
+    state->roll_cos = lroundf(cosine * WATER_VIEW_FIXED / extent);
+    /* Compensate for the larger cross-section near the diagonal of the square LCD. */
+    const int center = WATER_HEIGHT / 2;
+    state->water_level = center + lroundf((WATER_LEVEL - center) *
+                         fmaxf(fabsf(sine), fabsf(cosine)) / extent);
+}
+
+/* A damped standing wave transfers water between the two walls and rebounds after braking. */
+static void step_slosh(water_state_t *state)
+{
+    const float rate = state->spin_rate;
+    const float moving = copysignf(fmaxf(0.0f, fabsf(rate) - 1.5f), rate);
+    const float accel = state->spin_acceleration;
+    const float turning = copysignf(fmaxf(0.0f, fabsf(accel) - 9.0f), accel);
+    const float speed = state->slosh_velocity * 0.92f - state->slosh * 0.023f
+                        - moving * 1.8f - turning * 0.036f;
+    const float limited_speed = fminf(30.0f, fmaxf(-30.0f, speed));
+    const float next = state->slosh + limited_speed;
+    state->slosh = fminf(WATER_MAX_SLOSH, fmaxf(-WATER_MAX_SLOSH, next));
+    state->slosh_velocity = next == state->slosh ? limited_speed : 0.0f;
+}
+
+void water_state_step(water_state_t *state, int touch_tilt)
+{
+    const int previous_slope = state->tilt + lroundf(state->slosh * WATER_FIXED);
+    step_gravity(state);
+    step_slosh(state);
+    const int tilt = clamp(touch_tilt, -1000, 1000) * WATER_FIXED * 72 / 1000;
     state->tilt += (tilt - state->tilt) / 10;
-    state->current = state->current * 15 / 16 + (state->tilt - old_tilt) / 15;
+    const int slope_change = state->tilt + lroundf(state->slosh * WATER_FIXED) - previous_slope;
+    state->current = state->current * 15 / 16 + slope_change / 15;
     /* Read the complete old surface before integrating the new heights. */
     for (int i = 0; i < WATER_SAMPLES; ++i) {
         const int y = state->height[i];
         const int left = state->height[i > 0 ? i - 1 : i];
         const int right = state->height[i + 1 < WATER_SAMPLES ? i + 1 : i];
-        const int force = (state->tilt - old_tilt) * (i - WATER_SAMPLES / 2) / 960;
+        const int force = slope_change * (i - WATER_SAMPLES / 2) / 960;
         const int speed = state->speed[i];
         state->speed[i] = (int16_t)clamp(speed + (left + right - 2 * y) / 5
                                       - speed / 26 - y / 440 + force,
@@ -198,5 +280,6 @@ int water_state_prepare_frame(water_state_t *state)
             top = edge;
         }
     }
-    return top < WATER_SKY_ROWS ? WATER_SKY_ROWS : top;
+    state->visual_top = top < 0 ? 0 : top;
+    return state->visual_top;
 }

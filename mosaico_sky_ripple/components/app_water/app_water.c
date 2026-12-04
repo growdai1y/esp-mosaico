@@ -8,7 +8,9 @@
 #include <stdlib.h>
 #include <time.h>
 #ifdef ESP_PLATFORM
+#include "esp_heap_caps.h"
 #include "esp_timer.h"
+#include "nvs.h"
 #elif defined(_WIN32)
 #include <windows.h>
 #endif
@@ -27,20 +29,19 @@ enum {
     PHYSICS_UNIT = 1000,
     STAR_INTERVAL_SECONDS = 5 * 60,
     STAR_PREVIEW_INTERVAL_SECONDS = 2 * 60,
+    CLOCK_START_TIMEOUT_MS = 12000,
+    SPINNER_STEP_MS = 125,
     STAR_LABEL_HOLD_MS = 1600,
     STAR_LABEL_FADE_MS = 1000,
-    CLOCK_START_TIMEOUT_MS = 12000,
-    CLOCK_SAVE_MS = 15 * 60 * 1000,
-    SPINNER_STEP_MS = 125,
-    WEATHER_HOLD_MS = 650,
-    WEATHER_HOLD_SLOP = 18,
+    HOLD_MS = 650,
+    HOLD_SLOP = 18,
 };
 
 typedef enum {
-    WEATHER_PRESS_IDLE,
-    WEATHER_PRESS_PENDING,
-    WEATHER_PRESS_CANCELLED,
-} weather_press_t;
+    PRESS_IDLE,
+    PRESS_PENDING,
+    PRESS_CANCELLED,
+} press_state_t;
 
 struct app_water {
     esp_gsp_handle_t ui;
@@ -49,10 +50,8 @@ struct app_water {
     uint64_t last_ms;
     int64_t last_clock_second;
     uint64_t next_clock_sync_ms;
-    uint64_t next_clock_save_ms;
     uint64_t loading_started_ms;
     app_water_clock_options_t clock_options;
-    bool clock_synced;
     bool loading;
     unsigned loading_phase;
     int64_t last_sky_slot;
@@ -62,7 +61,7 @@ struct app_water {
     water_clock_ui_t clock_view;
     water_region_ui_t region_view;
     water_weather_ui_t weather_view;
-    weather_press_t weather_press;
+    press_state_t weather_press;
     uint64_t weather_pressed_ms;
     int weather_press_x, weather_press_y;
     app_water_weather_options_t region_options;
@@ -73,13 +72,21 @@ struct app_water {
     bool has_weather;
     bool has_manual_weather;
     water_weather_t manual_weather;
-    const char *constellation_name;
-    uint64_t constellation_selected_ms;
-    int constellation_x, constellation_y;
+    water_constellation_view_t constellation_view;
+    press_state_t constellation_press;
+    int pressed_constellation;
+    bool pressed_constellation_info;
+    uint64_t constellation_pressed_ms;
+    int constellation_press_x, constellation_press_y;
+    uint64_t constellation_label_started_ms;
+    int constellation_label_id, constellation_label_x, constellation_label_y;
     unsigned constellation_opacity;
     unsigned physics_credit;
     app_water_stats_t stats;
-    int tilt;
+    uint32_t gravity;
+    uint16_t *scene;
+    bool scene_dirty;
+    bool layered_water;
     int last_x;
     int touch_tilt;
     int dirty_top;
@@ -101,14 +108,6 @@ static uint64_t now_ms(void)
 #endif
 }
 
-static void save_clock(struct app_water *app, uint64_t now)
-{
-    if (app->clock_options.save_time) {
-        app->clock_options.save_time(water_clock_unix_seconds(&app->clock, now));
-        app->next_clock_save_ms = now + CLOCK_SAVE_MS;
-    }
-}
-
 static app_water_time_status_t sync_clock(struct app_water *app, uint64_t now)
 {
     int64_t unix_seconds;
@@ -118,14 +117,8 @@ static app_water_time_status_t sync_clock(struct app_water *app, uint64_t now)
     } else {
         unix_seconds = (int64_t)time(NULL);
     }
-    if (status == APP_WATER_TIME_SYNCED) {
-        if (!water_clock_sync(&app->clock, unix_seconds, now)) {
-            return APP_WATER_TIME_PENDING;
-        }
-        if (!app->clock_synced) {
-            app->clock_synced = true;
-            save_clock(app, now);
-        }
+    if (status == APP_WATER_TIME_SYNCED && !water_clock_sync(&app->clock, unix_seconds, now)) {
+        return APP_WATER_TIME_PENDING;
     }
     return status;
 }
@@ -164,12 +157,9 @@ static bool wait_for_clock(struct app_water *app, esp_gsp_handle_t ui, uint64_t 
 
 static void update_clock(struct app_water *app, uint64_t now)
 {
-    if (!app->clock.manual && now >= app->next_clock_sync_ms) {
+    if (now >= app->next_clock_sync_ms) {
         app->next_clock_sync_ms = now + 1000;
         sync_clock(app, now);
-    }
-    if (app->next_clock_save_ms && now >= app->next_clock_save_ms) {
-        save_clock(app, now);
     }
     const int64_t seconds = water_clock_ui_display_seconds(&app->clock_view,
                                                           water_clock_now(&app->clock, now), now);
@@ -208,22 +198,68 @@ static void update_clock(struct app_water *app, uint64_t now)
     app->repaint_sky |= sky_changed || minute_changed;
 }
 
+#ifdef ESP_PLATFORM
+static const char constellation_namespace[] = "sky_ripple";
+static const char constellation_key[] = "star_style_v1";
+
+static void load_constellation_style(water_constellation_style_t *style)
+{
+    nvs_handle_t handle;
+    if (nvs_open(constellation_namespace, NVS_READONLY, &handle) == ESP_OK) {
+        water_constellation_style_t saved;
+        size_t size = sizeof(saved);
+        if (nvs_get_blob(handle, constellation_key, &saved, &size) == ESP_OK &&
+                size == sizeof(saved) && water_constellation_style_valid(saved)) {
+            *style = saved;
+        }
+        nvs_close(handle);
+    }
+}
+
+static void save_constellation_style(water_constellation_style_t style)
+{
+    nvs_handle_t handle;
+    if (nvs_open(constellation_namespace, NVS_READWRITE, &handle) == ESP_OK) {
+        if (nvs_set_blob(handle, constellation_key, &style, sizeof(style)) == ESP_OK) {
+            nvs_commit(handle);
+        }
+        nvs_close(handle);
+    }
+}
+#endif
+
 static void update_constellation_label(struct app_water *app, uint64_t now)
 {
-    unsigned opacity = 0;
-    if (app->constellation_name) {
-        const uint64_t age = now - app->constellation_selected_ms;
-        if (age < STAR_LABEL_HOLD_MS) {
-            opacity = WATER_LABEL_OPACITY;
-        } else if (age < STAR_LABEL_HOLD_MS + STAR_LABEL_FADE_MS) {
-            const unsigned remaining = (unsigned)(STAR_LABEL_HOLD_MS + STAR_LABEL_FADE_MS - age);
-            opacity = (remaining * WATER_LABEL_OPACITY + STAR_LABEL_FADE_MS - 1) / STAR_LABEL_FADE_MS;
-        } else {
-            app->constellation_name = NULL;
-        }
+    if (!app->constellation_opacity) {
+        return;
     }
-    app->repaint_sky |= opacity != app->constellation_opacity;
-    app->constellation_opacity = opacity;
+    const uint64_t elapsed = now - app->constellation_label_started_ms;
+    const unsigned opacity = elapsed <= STAR_LABEL_HOLD_MS ? WATER_LABEL_OPACITY :
+        elapsed >= STAR_LABEL_HOLD_MS + STAR_LABEL_FADE_MS ? 0 :
+        (unsigned)((STAR_LABEL_HOLD_MS + STAR_LABEL_FADE_MS - elapsed) * WATER_LABEL_OPACITY /
+                   STAR_LABEL_FADE_MS);
+    if (opacity != app->constellation_opacity) {
+        app->constellation_opacity = opacity;
+        app->repaint_sky = true;
+    }
+}
+
+static void open_constellation_settings(struct app_water *app)
+{
+    app->constellation_press = PRESS_IDLE;
+    app->constellation_opacity = 0;
+    water_constellation_open_settings(&app->constellation_view, app->water.constellation_style);
+}
+
+static int constellation_at(const water_state_t *water, int x, int y)
+{
+    if (water->constellation_style.show_names) {
+        water_constellation_label_t labels[WATER_CONSTELLATION_COUNT];
+        water_constellation_labels(water->stars, labels);
+        const int id = water_constellation_label_at(labels, x, y);
+        if (id >= 0) return id;
+    }
+    return water_clock_constellation_at(water->stars, x, y);
 }
 
 static void update_weather(struct app_water *app, uint64_t now)
@@ -259,8 +295,29 @@ static bool in_weather_header(int x, int y)
 
 static void open_weather_settings(struct app_water *app)
 {
-    app->weather_press = WEATHER_PRESS_IDLE;
+    app->weather_press = PRESS_IDLE;
     water_weather_ui_open(&app->weather_view, active_weather(app));
+}
+
+static void draw_scene(struct app_water *app, const esp_gsp_canvas_surface_t *surface)
+{
+    const size_t stride = surface->stride_bytes / sizeof(uint16_t);
+    if (app->layered_water) {
+        water_draw_fixed_sky(&app->water, surface->pixels, stride,
+                              surface->x, surface->y, surface->width, surface->height);
+    } else {
+        water_draw(&app->water, surface->pixels, stride,
+                   surface->x, surface->y, surface->width, surface->height);
+    }
+    if (app->water.constellation_style.show_names && surface->y < WATER_HORIZON_Y) {
+        water_constellation_label_t labels[WATER_CONSTELLATION_COUNT];
+        water_constellation_labels(app->water.stars, labels);
+        water_constellation_draw_labels(surface, labels);
+    } else if (app->constellation_opacity) {
+        water_constellation_draw_touch_name(surface, app->constellation_label_id,
+                                            app->constellation_label_x, app->constellation_label_y,
+                                            app->constellation_opacity);
+    }
 }
 
 static void draw(const esp_gsp_canvas_surface_t *surface, void *ctx)
@@ -270,23 +327,30 @@ static void draw(const esp_gsp_canvas_surface_t *surface, void *ctx)
         water_clock_ui_draw_loading(surface, app->loading_phase);
         return;
     }
+    if (app->constellation_view.page != WATER_CONSTELLATION_CLOSED) {
+        water_constellation_draw(&app->constellation_view, surface);
+        return;
+    }
     if (app->weather_view.open) {
-        water_weather_ui_draw(&app->weather_view, surface);
+        water_weather_ui_draw(&app->weather_view, app->region_options.sample, surface);
         return;
     }
     if (app->region_view.open) {
         water_region_ui_draw(&app->region_view, surface);
         return;
     }
-    water_draw(&app->water, surface->pixels, surface->stride_bytes / sizeof(uint16_t),
-               surface->x, surface->y, surface->width, surface->height);
-    if (app->constellation_name && app->constellation_opacity) {
-        water_clock_ui_draw_star_name(surface, app->constellation_name, app->constellation_x,
-                                       app->constellation_y, app->constellation_opacity);
+    draw_scene(app, surface);
+    if (app->layered_water) {
+        if (app->scene_dirty) {
+            water_draw_layer(&app->water, app->scene);
+            app->scene_dirty = false;
+        }
+        water_view_blit(&app->water, app->scene, surface->pixels, surface->stride_bytes / sizeof(uint16_t),
+                         surface->x, surface->y, surface->width, surface->height);
     }
     water_clock_ui_draw(&app->clock_view, surface);
     water_region_ui_draw_home(app->clock_date, app->region, active_weather(app),
-                              app->has_manual_weather, surface);
+                              app->has_manual_weather, app->region_options.sample, surface);
 }
 
 static void frame(esp_gsp_handle_t ui, void *ctx)
@@ -300,11 +364,26 @@ static void frame(esp_gsp_handle_t ui, void *ctx)
     }
     update_clock(app, now);
     update_weather(app, now);
-    if (app->weather_press == WEATHER_PRESS_PENDING && now - app->weather_pressed_ms >= WEATHER_HOLD_MS) {
+    update_constellation_label(app, now);
+    if (app->weather_press == PRESS_PENDING && now - app->weather_pressed_ms >= HOLD_MS) {
         open_weather_settings(app);
     }
-    if (app->weather_view.open || app->region_view.open) {
-        bool *dirty = app->weather_view.open ? &app->weather_view.dirty : &app->region_view.dirty;
+    if (app->constellation_press == PRESS_PENDING && now - app->constellation_pressed_ms >= HOLD_MS) {
+        open_constellation_settings(app);
+    }
+#ifdef ESP_PLATFORM
+    const uint32_t gravity = __atomic_load_n(&app->gravity, __ATOMIC_RELAXED);
+#else
+    const uint32_t gravity = app->gravity;
+#endif
+    const int gravity_x = app->scene ? (int16_t)(gravity & 0xffffu) : 0;
+    const int gravity_y = app->scene ? (int16_t)(gravity >> 16) : 0;
+    water_state_sample_gravity(&app->water, gravity_x, gravity_y,
+                               (unsigned)elapsed);
+    const bool constellation_open = app->constellation_view.page != WATER_CONSTELLATION_CLOSED;
+    if (constellation_open || app->weather_view.open || app->region_view.open) {
+        bool *dirty = constellation_open ? &app->constellation_view.dirty :
+            app->weather_view.open ? &app->weather_view.dirty : &app->region_view.dirty;
         if (*dirty) {
             const gsp_rect_t full = {0, 0, WATER_WIDTH, WATER_HEIGHT};
             const esp_gsp_err_t err = esp_gsp_canvas_invalidate_dirty(ui, GSP_WATER_BIND_LIQUID, full);
@@ -315,22 +394,20 @@ static void frame(esp_gsp_handle_t ui, void *ctx)
         }
         return;
     }
-    update_constellation_label(app, now);
     app->physics_credit += (unsigned)(elapsed > MAX_ELAPSED_MS ? MAX_ELAPSED_MS : elapsed) * PHYSICS_HZ;
-#ifdef ESP_PLATFORM
-    const int tilt = __atomic_load_n(&app->tilt, __ATOMIC_RELAXED);
-#else
-    const int tilt = app->tilt;
-#endif
     const unsigned previous_weather_frame = app->water.steps / WATER_WEATHER_STEPS_PER_FRAME;
     while (app->physics_credit >= PHYSICS_UNIT) {
-        water_state_step(&app->water, tilt + app->touch_tilt);
+        water_state_step(&app->water, app->touch_tilt);
         app->physics_credit -= PHYSICS_UNIT;
     }
     if (!app->water_gesture) {
         app->touch_tilt = app->touch_tilt * 7 / 8;
     }
     const int next_top = water_state_prepare_frame(&app->water);
+    const bool layered_water = app->scene && water_view_rotated(&app->water);
+    app->repaint_sky |= layered_water || app->layered_water;
+    app->layered_water = layered_water;
+    app->scene_dirty = layered_water;
     /* Erase the pixels occupied by shorter waves or spray in the old frame. */
     int dirty_top = app->dirty_top < next_top ? app->dirty_top : next_top;
     const water_weather_style_t weather = app->water.weather;
@@ -360,6 +437,50 @@ static void on_touch(esp_gsp_handle_t ui, int32_t x, int32_t y, bool pressed, vo
         return;
     }
     const bool new_press = pressed && !app->pressed;
+    int scene_x = x, scene_y = y;
+    if (app->layered_water && x >= 0 && x < WATER_WIDTH && y >= 0 && y < WATER_HEIGHT) {
+        water_view_point(&app->water, &scene_x, &scene_y);
+    }
+    if (app->constellation_view.page != WATER_CONSTELLATION_CLOSED) {
+        if (new_press && x >= 0 && x < WATER_WIDTH && y >= 0 && y < WATER_HEIGHT) {
+            if (water_constellation_tap(&app->constellation_view, x, y)) {
+                app->water.constellation_style = app->constellation_view.draft;
+#ifdef ESP_PLATFORM
+                save_constellation_style(app->water.constellation_style);
+#endif
+            }
+            app->repaint_sky |= app->constellation_view.page == WATER_CONSTELLATION_CLOSED;
+        }
+        app->pressed = pressed;
+        return;
+    }
+    if (app->constellation_press != PRESS_IDLE) {
+        if (pressed) {
+            if (abs(x - app->constellation_press_x) + abs(y - app->constellation_press_y) > HOLD_SLOP) {
+                app->constellation_press = PRESS_CANCELLED;
+            }
+        } else {
+            if (app->constellation_press == PRESS_PENDING) {
+                if (now - app->constellation_pressed_ms >= HOLD_MS) {
+                    open_constellation_settings(app);
+                } else if (app->pressed_constellation_info) {
+                    app->constellation_opacity = 0;
+                    water_constellation_open_info(&app->constellation_view, app->pressed_constellation,
+                                                  app->water.stars, app->water.constellation_style);
+                } else {
+                    app->constellation_label_id = app->pressed_constellation;
+                    app->constellation_label_x = app->constellation_press_x;
+                    app->constellation_label_y = app->constellation_press_y;
+                    app->constellation_label_started_ms = now;
+                    app->constellation_opacity = WATER_LABEL_OPACITY;
+                    app->repaint_sky = true;
+                }
+            }
+            app->constellation_press = PRESS_IDLE;
+        }
+        app->pressed = pressed;
+        return;
+    }
     if (app->weather_view.open) {
         const water_weather_edit_t action = water_weather_ui_pointer(&app->weather_view,
                                                                       x, y, pressed, new_press);
@@ -401,28 +522,27 @@ static void on_touch(esp_gsp_handle_t ui, int32_t x, int32_t y, bool pressed, vo
         app->pressed = pressed;
         return;
     }
-    if (app->weather_press != WEATHER_PRESS_IDLE) {
+    if (app->weather_press != PRESS_IDLE) {
         if (pressed) {
             if (!in_weather_header(x, y) ||
-                    abs(x - app->weather_press_x) + abs(y - app->weather_press_y) > WEATHER_HOLD_SLOP) {
-                app->weather_press = WEATHER_PRESS_CANCELLED;
+                    abs(x - app->weather_press_x) + abs(y - app->weather_press_y) > HOLD_SLOP) {
+                app->weather_press = PRESS_CANCELLED;
             }
         } else {
-            if (app->weather_press == WEATHER_PRESS_PENDING) {
-                if (now - app->weather_pressed_ms >= WEATHER_HOLD_MS) open_weather_settings(app);
+            if (app->weather_press == PRESS_PENDING) {
+                if (now - app->weather_pressed_ms >= HOLD_MS) open_weather_settings(app);
                 else water_region_ui_open(&app->region_view, app->location);
             }
-            app->weather_press = WEATHER_PRESS_IDLE;
+            app->weather_press = PRESS_IDLE;
         }
         app->pressed = pressed;
         return;
     }
-    if (new_press && !app->clock_view.open && !app->clock_view.dragging && in_weather_header(x, y)) {
-        app->weather_press = WEATHER_PRESS_PENDING;
+    if (new_press && !app->clock_view.dragging && in_weather_header(x, y)) {
+        app->weather_press = PRESS_PENDING;
         app->weather_pressed_ms = now;
         app->weather_press_x = x;
         app->weather_press_y = y;
-        app->constellation_name = NULL;
         app->water_gesture = false;
         app->pressed = true;
         return;
@@ -430,47 +550,37 @@ static void on_touch(esp_gsp_handle_t ui, int32_t x, int32_t y, bool pressed, vo
     if (water_clock_ui_slider_pointer(&app->clock_view, x, y, pressed, new_press,
                                       water_clock_now(&app->clock, now), now)) {
         app->stats.inputs += new_press;
-        app->constellation_name = NULL;
         app->pressed = pressed;
         return;
     }
     if (new_press && x >= 0 && x < WATER_WIDTH && y >= 0 && y < WATER_HEIGHT) {
         ++app->stats.inputs;
-        const bool settings_was_open = app->clock_view.open;
-        bool time_applied;
-        if (water_clock_ui_tap(&app->clock_view, &app->clock, now, x, y, &time_applied)) {
-            if (time_applied) {
-                save_clock(app, now);
-            }
-            update_clock(app, now);
-            app->constellation_name = NULL;
-            app->repaint_sky = true;
-        } else if (!app->clock_view.open && y < app->water.surface[x]) {
-            const char *name = water_clock_constellation_at(app->water.stars, x, y);
-            if (name) {
-                app->constellation_name = name;
-                app->constellation_selected_ms = now;
-                app->constellation_x = x;
-                app->constellation_y = y;
-                app->constellation_opacity = WATER_LABEL_OPACITY;
-                app->repaint_sky = true;
-                app->pressed = true;
-                app->water_gesture = false;
-                return;
-            }
+        const int id = scene_y < app->water.surface[scene_x] ? constellation_at(&app->water, x, y) : -1;
+        if (id >= 0) {
+            app->constellation_press = PRESS_PENDING;
+            app->pressed_constellation = id;
+            app->pressed_constellation_info = app->water.constellation_style.show_names ||
+                (app->constellation_opacity && app->constellation_label_id == id);
+            app->constellation_pressed_ms = now;
+            app->constellation_press_x = x;
+            app->constellation_press_y = y;
+            app->pressed = true;
+            app->water_gesture = false;
+            return;
         }
-        app->water_gesture = !settings_was_open && !app->clock_view.open && y >= WATER_SKY_ROWS;
-        app->last_x = x;
+        app->water_gesture = scene_y >= WATER_SKY_ROWS;
+        app->last_x = scene_x;
         if (app->water_gesture) {
-            water_state_disturb(&app->water, x, 800, true);
+            water_state_disturb(&app->water, scene_x, 800, !app->layered_water);
         }
     } else if (pressed && app->water_gesture && x >= 0 && x < WATER_WIDTH) {
-        const int dx = x - app->last_x;
+        const int dx = scene_x - app->last_x;
         if (dx >= 5 || dx <= -5) {
             const int distance = dx < 0 ? -dx : dx;
-            water_state_disturb(&app->water, x, 150 + distance * 8, distance >= 22);
+            water_state_disturb(&app->water, scene_x, 150 + distance * 8,
+                                !app->layered_water && distance >= 22);
             app->touch_tilt = dx * 18;
-            app->last_x = x;
+            app->last_x = scene_x;
         }
     }
     app->pressed = pressed;
@@ -499,6 +609,9 @@ esp_gsp_err_t app_water_create(esp_gsp_handle_t ui, const app_water_clock_option
     }
     app->region = water_region_at(app->location);
     water_state_init(&app->water);
+#ifdef ESP_PLATFORM
+    load_constellation_style(&app->water.constellation_style);
+#endif
     app->last_ms = now_ms();
     app->dirty_top = WATER_SKY_ROWS;
     app->last_clock_second = INT64_MIN;
@@ -506,13 +619,8 @@ esp_gsp_err_t app_water_create(esp_gsp_handle_t ui, const app_water_clock_option
     app->last_star_sample = INT64_MIN;
     const water_datetime_t default_time = {.year = 2027, .month = 1, .day = 1, .hour = 12};
     water_clock_set(&app->clock, default_time, app->last_ms);
-    app->clock.manual = false;
     if (clock_options) {
         app->clock_options = *clock_options;
-        if (water_clock_sync(&app->clock, clock_options->saved_unix_seconds, app->last_ms) &&
-                app->clock_options.save_time) {
-            app->next_clock_save_ms = app->last_ms + CLOCK_SAVE_MS;
-        }
         app->loading = clock_options->read_time != NULL;
         app->loading_started_ms = app->last_ms;
     }
@@ -536,16 +644,23 @@ esp_gsp_err_t app_water_create(esp_gsp_handle_t ui, const app_water_clock_option
         free(app);
         return err;
     }
+#ifdef ESP_PLATFORM
+    app->scene = heap_caps_malloc(WATER_WIDTH * WATER_HEIGHT * sizeof(uint16_t),
+                                  MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+#else
+    app->scene = malloc(WATER_WIDTH * WATER_HEIGHT * sizeof(uint16_t));
+#endif
     *out = app;
     return ESP_GSP_OK;
 }
 
-void app_water_set_tilt(app_water_handle_t app, int tilt_per_mille)
+void app_water_set_gravity(app_water_handle_t app, int x_mg, int y_mg)
 {
+    const uint32_t gravity = ((uint32_t)(uint16_t)y_mg << 16) | (uint16_t)x_mg;
 #ifdef ESP_PLATFORM
-    __atomic_store_n(&app->tilt, tilt_per_mille, __ATOMIC_RELAXED);
+    __atomic_store_n(&app->gravity, gravity, __ATOMIC_RELAXED);
 #else
-    app->tilt = tilt_per_mille;
+    app->gravity = gravity;
 #endif
 }
 
@@ -578,6 +693,7 @@ esp_gsp_err_t app_water_destroy(app_water_handle_t *handle)
     }
 #endif
     if (err == ESP_GSP_OK) {
+        free(app->scene);
         free(app);
         *handle = NULL;
     }

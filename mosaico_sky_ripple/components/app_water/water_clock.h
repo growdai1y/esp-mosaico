@@ -27,14 +27,12 @@ typedef struct {
 typedef struct {
     int64_t local_seconds;
     uint64_t started_ms;
-    bool manual;
 } water_clock_t;
 
 typedef struct {
     int x;
     int y;
     int visibility;  /* Reflected light, from 0 at the horizon to WATER_LIGHT_DAY. */
-    bool above_horizon;
 } water_body_t;
 
 typedef struct {
@@ -50,6 +48,12 @@ typedef struct {
     uint8_t size;  /* Zero when outside the view. */
 } water_star_t;
 
+typedef enum {
+    WATER_CONSTELLATION_ORION, WATER_CONSTELLATION_TAURUS, WATER_CONSTELLATION_LEO,
+    WATER_CONSTELLATION_SCORPIUS, WATER_CONSTELLATION_CYGNUS, WATER_CONSTELLATION_PEGASUS,
+    WATER_CONSTELLATION_COUNT,
+} water_constellation_id_t;
+
 typedef struct {
     uint8_t start, end, constellation;
 } water_star_link_t;
@@ -58,11 +62,12 @@ extern const water_star_link_t water_star_links[];
 extern const unsigned water_star_link_count;
 
 void water_clock_stars(int64_t local_seconds, water_location_t where, water_star_t stars[WATER_STAR_COUNT]);
-const char *water_clock_constellation_at(const water_star_t stars[WATER_STAR_COUNT], int x, int y);
-int water_clock_month_days(int year, int month);
+int water_clock_constellation_at(const water_star_t stars[WATER_STAR_COUNT], int x, int y);
+void water_clock_constellation_diagram(int id, const water_star_t sky[WATER_STAR_COUNT],
+                                       water_star_t diagram[WATER_STAR_COUNT],
+                                       int center_x, int center_y, int width, int height);
 bool water_clock_set(water_clock_t *clock, water_datetime_t date, uint64_t now_ms);
 bool water_clock_sync(water_clock_t *clock, int64_t unix_seconds, uint64_t now_ms);
 int64_t water_clock_now(const water_clock_t *clock, uint64_t now_ms);
-int64_t water_clock_unix_seconds(const water_clock_t *clock, uint64_t now_ms);
 water_datetime_t water_clock_date(int64_t local_seconds);
 water_sky_t water_clock_sky(int64_t local_seconds, water_location_t where);

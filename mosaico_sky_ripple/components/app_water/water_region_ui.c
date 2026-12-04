@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "water_region_ui.h"
+#include "water_ui_draw.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -52,7 +53,7 @@ static bool crop(const surface_t *source, surface_t *out, int x, int y, int w, i
     return true;
 }
 
-static void fill(const surface_t *s, int x, int y, int w, int h, uint16_t color)
+void water_ui_fill(const surface_t *s, int x, int y, int w, int h, uint16_t color)
 {
     surface_t box;
     if (crop(s, &box, x, y, w, h)) {
@@ -98,7 +99,7 @@ static int advance(unsigned code)
     return code < 127 ? 9 : code == 0xb0 ? 10 : 16;
 }
 
-static int text_width(const char *text)
+int water_ui_text_width(const char *text)
 {
     int width = 0;
     while (*text) {
@@ -127,7 +128,7 @@ static const uint16_t *glyph_rows(unsigned code)
     return code == '?' ? NULL : glyph_rows('?');
 }
 
-static void text(const surface_t *s, int x, int y, const char *value, int width, uint16_t color)
+void water_ui_text(const surface_t *s, int x, int y, const char *value, int width, uint16_t color)
 {
     const int right = x + width;
     if (y + 16 <= s->y || y >= s->y + s->height || right <= s->x || x >= s->x + s->width) {
@@ -145,7 +146,7 @@ static void text(const surface_t *s, int x, int y, const char *value, int width,
                 unsigned bits = rows[row];
                 for (int col = 0; bits; ++col, bits >>= 1) {
                     if (bits & 1) {
-                        fill(s, x + col, y + row, 1, 1, color);
+                        water_ui_fill(s, x + col, y + row, 1, 1, color);
                     }
                 }
             }
@@ -156,14 +157,14 @@ static void text(const surface_t *s, int x, int y, const char *value, int width,
 
 static void centered(const surface_t *s, int x, int y, int w, const char *label, uint16_t color)
 {
-    const int offset = max_int(0, (w - text_width(label)) / 2);
-    text(s, x + offset, y, label, w - offset, color);
+    const int offset = max_int(0, (w - water_ui_text_width(label)) / 2);
+    water_ui_text(s, x + offset, y, label, w - offset, color);
 }
 
 static void button(const surface_t *s, int x, int y, int w, int h,
                    const char *label, uint16_t background, uint16_t foreground)
 {
-    fill(s, x, y, w, h, background);
+    water_ui_fill(s, x, y, w, h, background);
     centered(s, x, y + (h - 16) / 2, w, label, foreground);
 }
 
@@ -361,7 +362,7 @@ static void draw_ring(const water_region_ui_t *view, const surface_t *s, const w
             y1 = y2;
         }
         for (unsigned i = 1; i < count; i += 2) {
-            fill(s, hits[i-1], y, hits[i] - hits[i-1], 1, COLOR_LAND);
+            water_ui_fill(s, hits[i-1], y, hits[i] - hits[i-1], 1, COLOR_LAND);
         }
     }
 }
@@ -393,7 +394,7 @@ static void draw_map(const water_region_ui_t *view, const surface_t *s)
     if (!crop(s, &map, MAP_X, MAP_Y, MAP_W, MAP_H)) {
         return;
     }
-    fill(&map, MAP_X, MAP_Y, MAP_W, MAP_H, COLOR_WATER);
+    water_ui_fill(&map, MAP_X, MAP_Y, MAP_W, MAP_H, COLOR_WATER);
     for (unsigned i = 0; i < water_region_rings_count; ++i) {
         draw_ring(view, &map, &water_region_rings[i]);
     }
@@ -403,7 +404,7 @@ static void draw_map(const water_region_ui_t *view, const surface_t *s)
     const int x = map_x(view, view->pin.lon), y = map_y(view, view->pin.lat);
     for (int i = 0; i < 16; ++i) {
         const int half = min_int(i + 1, (15 - i) * 2);
-        fill(&map, x - half, y - 15 + i, 2 * half + 1, 1, COLOR_PIN);
+        water_ui_fill(&map, x - half, y - 15 + i, 2 * half + 1, 1, COLOR_PIN);
     }
     button(&map, 416, 123, 36, 34, "+", COLOR_BG, COLOR_TEXT);
     button(&map, 416, 160, 36, 34, "-", COLOR_BG, COLOR_TEXT);
@@ -560,27 +561,27 @@ bool water_region_ui_pointer(water_region_ui_t *view, int x, int y, bool pressed
 
 void water_region_ui_draw(const water_region_ui_t *view, const surface_t *s)
 {
-    fill(s, 0, 0, WIDTH, HEIGHT, COLOR_BG);
+    water_ui_fill(s, 0, 0, WIDTH, HEIGHT, COLOR_BG);
     button(s, 16, 14, 48, 38, "<", COLOR_PANEL, COLOR_TEXT);
-    text(s, 80, 24, "지역 설정", 220, COLOR_TEXT);
-    fill(s, 16, 62, 448, 41, COLOR_PANEL);
+    water_ui_text(s, 80, 24, "지역 설정", 220, COLOR_TEXT);
+    water_ui_fill(s, 16, 62, 448, 41, COLOR_PANEL);
     char query[sizeof(view->keys) * 3];
     compose(view->keys, query);
-    text(s, 28, 75, query[0] ? query : "지명 입력", 325, query[0] ? COLOR_TEXT : COLOR_MUTED);
-    text(s, 412, 75, "검색", 41, COLOR_ACCENT);
+    water_ui_text(s, 28, 75, query[0] ? query : "지명 입력", 325, query[0] ? COLOR_TEXT : COLOR_MUTED);
+    water_ui_text(s, 412, 75, "검색", 41, COLOR_ACCENT);
     if (view->keyboard) {
         draw_keyboard(view, s);
         return;
     }
     draw_map(view, s);
-    text(s, 17, 385, view->region ? view->region->name : "국내 육지 선택", 310, COLOR_TEXT);
+    water_ui_text(s, 17, 385, view->region ? view->region->name : "국내 육지 선택", 310, COLOR_TEXT);
     if (view->region) {
         char coord[48];
         snprintf(coord, sizeof(coord), "%.3f N  %.3f E",
                  (double)view->pin.lat / WATER_LOCATION_SCALE, (double)view->pin.lon / WATER_LOCATION_SCALE);
-        text(s, 17, 413, coord, 304, COLOR_MUTED);
+        water_ui_text(s, 17, 413, coord, 304, COLOR_MUTED);
     }
-    text(s, 17, 450, "SGIS / StatGarten    Open-Meteo", 300, COLOR_MUTED);
+    water_ui_text(s, 17, 450, "SGIS / StatGarten    Open-Meteo", 300, COLOR_MUTED);
     button(s, 342, 421, 122, 44, "적용", view->region ? COLOR_ACCENT : COLOR_PANEL,
            view->region ? COLOR_BG : COLOR_MUTED);
 }
@@ -734,11 +735,11 @@ water_weather_edit_t water_weather_ui_pointer(water_weather_ui_t *view, int x, i
     return WATER_WEATHER_EDIT_NONE;
 }
 
-void water_weather_ui_draw(const water_weather_ui_t *view, const surface_t *s)
+void water_weather_ui_draw(const water_weather_ui_t *view, bool sample, const surface_t *s)
 {
-    fill(s, 0, 0, WIDTH, HEIGHT, COLOR_BG);
+    water_ui_fill(s, 0, 0, WIDTH, HEIGHT, COLOR_BG);
     button(s, 16, 14, 48, 38, "<", COLOR_PANEL, COLOR_TEXT);
-    text(s, 80, 24, "날씨 설정", 330, COLOR_TEXT);
+    water_ui_text(s, 80, 24, "날씨 설정", 330, COLOR_TEXT);
     for (int field = 0; field < WEATHER_FIELDS; ++field) {
         const int top = WEATHER_ROW_TOP + field * WEATHER_ROW_STEP;
         const int value = weather_field_value(&view->draft, field);
@@ -752,22 +753,23 @@ void water_weather_ui_draw(const water_weather_ui_t *view, const surface_t *s)
         case WEATHER_SPEED: snprintf(label, sizeof(label), "%d.%d m/s", value / 10, value % 10); break;
         default: snprintf(label, sizeof(label), "%d° (%s)", value, wind_direction(value)); break;
         }
-        fill(s, WEATHER_TILE_LEFT, top, 448, WEATHER_ROW_HEIGHT, COLOR_PANEL);
-        text(s, 29, top + 7, weather_fields[field].label, 145, COLOR_MUTED);
-        const int value_width = text_width(label);
-        text(s, 452 - value_width, top + 7, label, value_width, COLOR_TEXT);
+        water_ui_fill(s, WEATHER_TILE_LEFT, top, 448, WEATHER_ROW_HEIGHT, COLOR_PANEL);
+        water_ui_text(s, 29, top + 7, weather_fields[field].label, 145, COLOR_MUTED);
+        const int value_width = water_ui_text_width(label);
+        water_ui_text(s, 452 - value_width, top + 7, label, value_width, COLOR_TEXT);
         button(s, WEATHER_TILE_LEFT, top + 28, WEATHER_ARROW_WIDTH, 40,
                field == WEATHER_CONDITION ? "<" : "-", COLOR_LINE, COLOR_TEXT);
         button(s, WEATHER_TILE_RIGHT - WEATHER_ARROW_WIDTH, top + 28, WEATHER_ARROW_WIDTH, 40,
                field == WEATHER_CONDITION ? ">" : "+", COLOR_LINE, COLOR_TEXT);
         const int slider_width = WEATHER_SLIDER_RIGHT - WEATHER_SLIDER_LEFT;
         const int thumb = WEATHER_SLIDER_LEFT + (value - minimum) * slider_width / range;
-        fill(s, WEATHER_SLIDER_LEFT, top + 47, slider_width + 1, 3, COLOR_LINE);
-        fill(s, WEATHER_SLIDER_LEFT, top + 47, thumb - WEATHER_SLIDER_LEFT + 1, 3, COLOR_ACCENT);
-        fill(s, thumb - 4, top + 41, 9, 15, COLOR_TEXT);
+        water_ui_fill(s, WEATHER_SLIDER_LEFT, top + 47, slider_width + 1, 3, COLOR_LINE);
+        water_ui_fill(s, WEATHER_SLIDER_LEFT, top + 47, thumb - WEATHER_SLIDER_LEFT + 1, 3, COLOR_ACCENT);
+        water_ui_fill(s, thumb - 4, top + 41, 9, 15, COLOR_TEXT);
     }
     button(s, 16, WEATHER_APPLY_Y, 448, WEATHER_ACTION_H, "적용", COLOR_ACCENT, COLOR_BG);
-    button(s, 16, WEATHER_LIVE_Y, 448, WEATHER_ACTION_H, "실시간 날씨로 복귀", COLOR_PANEL, COLOR_TEXT);
+    button(s, 16, WEATHER_LIVE_Y, 448, WEATHER_ACTION_H,
+           sample ? "예시 날씨로 복귀" : "실시간 날씨로 복귀", COLOR_PANEL, COLOR_TEXT);
 }
 
 static const char *weather_name(unsigned code)
@@ -785,14 +787,14 @@ static const char *weather_name(unsigned code)
 
 static void header_text(const surface_t *s, int anchor, int y, bool align_right, const char *label)
 {
-    const int width = text_width(label);
+    const int width = water_ui_text_width(label);
     const int x = align_right ? anchor - width : anchor;
-    text(s, x + 1, y + 1, label, width, 0x08a5);
-    text(s, x, y, label, width, COLOR_TEXT);
+    water_ui_text(s, x + 1, y + 1, label, width, 0x08a5);
+    water_ui_text(s, x, y, label, width, COLOR_TEXT);
 }
 
 void water_region_ui_draw_home(water_datetime_t date, const water_region_t *region,
-                               const water_weather_t *weather, bool manual, const surface_t *s)
+                               const water_weather_t *weather, bool manual, bool sample, const surface_t *s)
 {
     enum { LEFT = 26, RIGHT = 455, FIRST_Y = 19, SECOND_Y = 39, THIRD_Y = 59 };
     if (s->y >= THIRD_Y + 17 || s->y + s->height <= FIRST_Y) {
@@ -815,7 +817,7 @@ void water_region_ui_draw_home(water_datetime_t date, const water_region_t *regi
                                        : weather_name(weather->code);
         snprintf(line, sizeof(line), "%s (%s%d.%d°C)%s", condition,
                  temperature < 0 ? "-" : "", abs(temperature) / 10, abs(temperature) % 10,
-                 manual ? " 수동" : "");
+                 manual ? " 수동" : sample ? " 예시" : "");
         header_text(s, RIGHT, SECOND_Y, true, line);
 
         const char *wind = weather->wind_tenths ? wind_direction(weather->wind_degrees) : "고요";

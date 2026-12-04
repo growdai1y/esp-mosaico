@@ -40,7 +40,7 @@ typedef enum {
 void water_weather_ui_open(water_weather_ui_t *view, const water_weather_t *current);
 water_weather_edit_t water_weather_ui_pointer(water_weather_ui_t *view, int x, int y,
                                              bool pressed, bool new_press);
-void water_weather_ui_draw(const water_weather_ui_t *view, const esp_gsp_canvas_surface_t *surface);
+void water_weather_ui_draw(const water_weather_ui_t *view, bool sample, const esp_gsp_canvas_surface_t *surface);
 
 void water_region_ui_draw_home(water_datetime_t date, const water_region_t *region,
-                               const water_weather_t *weather, bool manual, const esp_gsp_canvas_surface_t *surface);
+                               const water_weather_t *weather, bool manual, bool sample, const esp_gsp_canvas_surface_t *surface);

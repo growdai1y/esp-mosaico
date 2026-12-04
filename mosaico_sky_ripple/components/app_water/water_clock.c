@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "water_clock.h"
 
+#include <string.h>
+
 #include <math.h>
 #include <stddef.h>
 
@@ -17,7 +19,7 @@ static bool leap_year(int year)
     return year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
 }
 
-int water_clock_month_days(int year, int month)
+static int water_clock_month_days(int year, int month)
 {
     static const uint8_t days[] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
     if (month < 1 || month > 12) {
@@ -43,18 +45,12 @@ bool water_clock_set(water_clock_t *clock, water_datetime_t date, uint64_t now_m
     }
     clock->local_seconds = (int64_t)day * DAY + date.hour * HOUR + date.minute * MINUTE + date.second;
     clock->started_ms = now_ms;
-    clock->manual = true;
     return true;
 }
 
 int64_t water_clock_now(const water_clock_t *clock, uint64_t now_ms)
 {
     return clock->local_seconds + (int64_t)((now_ms - clock->started_ms) / 1000);
-}
-
-int64_t water_clock_unix_seconds(const water_clock_t *clock, uint64_t now_ms)
-{
-    return KST_EPOCH_UNIX_SECONDS + water_clock_now(clock, now_ms);
 }
 
 static water_datetime_t date_from_day(int day)
@@ -96,7 +92,7 @@ water_datetime_t water_clock_date(int64_t local_seconds)
 bool water_clock_sync(water_clock_t *clock, int64_t unix_seconds, uint64_t now_ms)
 {
     const int64_t start = KST_EPOCH_UNIX_SECONDS;
-    if (clock->manual || unix_seconds < start || unix_seconds >= start + INT64_C(36525) * DAY) {
+    if (unix_seconds < start || unix_seconds >= start + INT64_C(36525) * DAY) {
         return false;
     }
     clock->local_seconds = unix_seconds - start;
@@ -114,6 +110,7 @@ bool water_clock_sync(water_clock_t *clock, int64_t unix_seconds, uint64_t now_m
 enum {
     SKY_CENTER_X = 240,
     SKY_ARC_HALF_SPAN = 220,
+    SKY_ORBIT_BOTTOM_Y = 420,
     STAR_VIEW_SCALE = 192,
 };
 
@@ -132,11 +129,14 @@ static double local_sidereal(double days, water_location_t where)
     return (280.46061837 + 360.98564736629 * (days - 1.5) + (double)where.lon / WATER_LOCATION_SCALE) * DEG;
 }
 
-/* Map the visible part of a diurnal arc onto the full scene width. */
+/* The return arc goes from the setting edge to the rising edge via lower transit. */
 static int sky_x(double hour_angle, double horizon_angle)
 {
-    const double progress = hour_angle / fmax(horizon_angle, 1e-9);
-    return SKY_CENTER_X + (int)lround(SKY_ARC_HALF_SPAN * clamp(progress, -1, 1));
+    const double absolute_hour = fabs(hour_angle);
+    const double progress = absolute_hour <= horizon_angle
+        ? absolute_hour / fmax(horizon_angle, 1e-9)
+        : (PI - absolute_hour) / fmax(PI - horizon_angle, 1e-9);
+    return SKY_CENTER_X + (int)lround(copysign(SKY_ARC_HALF_SPAN * progress, hour_angle));
 }
 
 static double horizon_angle(double declination_sin, double horizon_sin,
@@ -150,7 +150,9 @@ static double horizon_angle(double declination_sin, double horizon_sin,
 
 static double sky_y(double altitude)
 {
-    return WATER_HORIZON_Y - (WATER_HORIZON_Y - WATER_BODY_RADIUS) * altitude / 90.0;
+    const int range = altitude < 0 ? SKY_ORBIT_BOTTOM_Y - WATER_HORIZON_Y
+                                   : WATER_HORIZON_Y - WATER_BODY_RADIUS;
+    return WATER_HORIZON_Y - range * clamp(altitude / 90.0, -1, 1);
 }
 
 enum {
@@ -225,40 +227,33 @@ static const struct {
     [CAPELLA] = {79.17, 46.00, 3},
 };
 
-typedef enum { ORION, TAURUS, LEO, SCORPIUS, CYGNUS, PEGASUS } constellation_t;
-
-static const char *const constellation_names[] = {
-    [ORION] = "ORION", [TAURUS] = "TAURUS", [LEO] = "LEO",
-    [SCORPIUS] = "SCORPIUS", [CYGNUS] = "CYGNUS", [PEGASUS] = "PEGASUS",
-};
-
 const water_star_link_t water_star_links[] = {
-    {MEISSA, BETELGEUSE, ORION}, {BETELGEUSE, ALNITAK, ORION}, {ALNITAK, SAIPH, ORION},
-    {SAIPH, RIGEL, ORION}, {RIGEL, MINTAKA, ORION}, {MINTAKA, BELLATRIX, ORION},
-    {BELLATRIX, MEISSA, ORION},
-    {BETELGEUSE, BELLATRIX, ORION},
-    {MINTAKA, ALNILAM, ORION}, {ALNILAM, ALNITAK, ORION},
-    {ELNATH, AIN, TAURUS}, {AIN, HYADUMII, TAURUS}, {HYADUMII, HYADUMI, TAURUS},
-    {HYADUMI, ALDEBARAN, TAURUS}, {ALDEBARAN, TIANGUAN, TAURUS},
-    {EPSILONLEO, RASALAS, LEO}, {RASALAS, ADHAFERA, LEO}, {ADHAFERA, ALGIEBA, LEO},
-    {ALGIEBA, REGULUS, LEO}, {REGULUS, CHERTAN, LEO}, {CHERTAN, ZOSMA, LEO},
-    {ZOSMA, ALGIEBA, LEO},
-    {CHERTAN, DENEBOLA, LEO}, {DENEBOLA, ZOSMA, LEO},
-    {ACRAB, DSCHUBBA, SCORPIUS}, {DSCHUBBA, PISCO, SCORPIUS},
-    {DSCHUBBA, ANTARES, SCORPIUS}, {ANTARES, TAUSCO, SCORPIUS}, {TAUSCO, EPSILONSCO, SCORPIUS},
-    {EPSILONSCO, MUSCO, SCORPIUS}, {MUSCO, ZETASCO, SCORPIUS}, {ZETASCO, ETASCO, SCORPIUS},
-    {ETASCO, SARGAS, SCORPIUS}, {SARGAS, IOTASCO, SCORPIUS}, {IOTASCO, SHAULA, SCORPIUS},
-    {SHAULA, LESATH, SCORPIUS},
-    {DENEB, SADR, CYGNUS}, {SADR, ALBIREO, CYGNUS},
-    {DELTACYG, SADR, CYGNUS}, {SADR, GIENAHCYG, CYGNUS},
-    {MARKAB, SCHEAT, PEGASUS}, {SCHEAT, ALPHERATZ, PEGASUS}, {ALPHERATZ, ALGENIB, PEGASUS},
-    {ALGENIB, MARKAB, PEGASUS},
+    {MEISSA, BETELGEUSE, WATER_CONSTELLATION_ORION}, {BETELGEUSE, ALNITAK, WATER_CONSTELLATION_ORION}, {ALNITAK, SAIPH, WATER_CONSTELLATION_ORION},
+    {SAIPH, RIGEL, WATER_CONSTELLATION_ORION}, {RIGEL, MINTAKA, WATER_CONSTELLATION_ORION}, {MINTAKA, BELLATRIX, WATER_CONSTELLATION_ORION},
+    {BELLATRIX, MEISSA, WATER_CONSTELLATION_ORION},
+    {BETELGEUSE, BELLATRIX, WATER_CONSTELLATION_ORION},
+    {MINTAKA, ALNILAM, WATER_CONSTELLATION_ORION}, {ALNILAM, ALNITAK, WATER_CONSTELLATION_ORION},
+    {ELNATH, AIN, WATER_CONSTELLATION_TAURUS}, {AIN, HYADUMII, WATER_CONSTELLATION_TAURUS}, {HYADUMII, HYADUMI, WATER_CONSTELLATION_TAURUS},
+    {HYADUMI, ALDEBARAN, WATER_CONSTELLATION_TAURUS}, {ALDEBARAN, TIANGUAN, WATER_CONSTELLATION_TAURUS},
+    {EPSILONLEO, RASALAS, WATER_CONSTELLATION_LEO}, {RASALAS, ADHAFERA, WATER_CONSTELLATION_LEO}, {ADHAFERA, ALGIEBA, WATER_CONSTELLATION_LEO},
+    {ALGIEBA, REGULUS, WATER_CONSTELLATION_LEO}, {REGULUS, CHERTAN, WATER_CONSTELLATION_LEO}, {CHERTAN, ZOSMA, WATER_CONSTELLATION_LEO},
+    {ZOSMA, ALGIEBA, WATER_CONSTELLATION_LEO},
+    {CHERTAN, DENEBOLA, WATER_CONSTELLATION_LEO}, {DENEBOLA, ZOSMA, WATER_CONSTELLATION_LEO},
+    {ACRAB, DSCHUBBA, WATER_CONSTELLATION_SCORPIUS}, {DSCHUBBA, PISCO, WATER_CONSTELLATION_SCORPIUS},
+    {DSCHUBBA, ANTARES, WATER_CONSTELLATION_SCORPIUS}, {ANTARES, TAUSCO, WATER_CONSTELLATION_SCORPIUS}, {TAUSCO, EPSILONSCO, WATER_CONSTELLATION_SCORPIUS},
+    {EPSILONSCO, MUSCO, WATER_CONSTELLATION_SCORPIUS}, {MUSCO, ZETASCO, WATER_CONSTELLATION_SCORPIUS}, {ZETASCO, ETASCO, WATER_CONSTELLATION_SCORPIUS},
+    {ETASCO, SARGAS, WATER_CONSTELLATION_SCORPIUS}, {SARGAS, IOTASCO, WATER_CONSTELLATION_SCORPIUS}, {IOTASCO, SHAULA, WATER_CONSTELLATION_SCORPIUS},
+    {SHAULA, LESATH, WATER_CONSTELLATION_SCORPIUS},
+    {DENEB, SADR, WATER_CONSTELLATION_CYGNUS}, {SADR, ALBIREO, WATER_CONSTELLATION_CYGNUS},
+    {DELTACYG, SADR, WATER_CONSTELLATION_CYGNUS}, {SADR, GIENAHCYG, WATER_CONSTELLATION_CYGNUS},
+    {MARKAB, SCHEAT, WATER_CONSTELLATION_PEGASUS}, {SCHEAT, ALPHERATZ, WATER_CONSTELLATION_PEGASUS}, {ALPHERATZ, ALGENIB, WATER_CONSTELLATION_PEGASUS},
+    {ALGENIB, MARKAB, WATER_CONSTELLATION_PEGASUS},
 };
 const unsigned water_star_link_count = sizeof(water_star_links) / sizeof(water_star_links[0]);
 
-const char *water_clock_constellation_at(const water_star_t stars[WATER_STAR_COUNT], int x, int y)
+int water_clock_constellation_at(const water_star_t stars[WATER_STAR_COUNT], int x, int y)
 {
-    const char *nearest = NULL;
+    int nearest = -1;
     double nearest_sq = 18 * 18;
     for (unsigned i = 0; i < water_star_link_count; ++i) {
         const water_star_link_t link = water_star_links[i];
@@ -283,10 +278,57 @@ const char *water_clock_constellation_at(const water_star_t stars[WATER_STAR_COU
         const double distance_sq = off_x * off_x + off_y * off_y;
         if (distance_sq < nearest_sq) {
             nearest_sq = distance_sq;
-            nearest = constellation_names[link.constellation];
+            nearest = link.constellation;
         }
     }
     return nearest;
+}
+
+void water_clock_constellation_diagram(int id, const water_star_t sky[WATER_STAR_COUNT],
+                                       water_star_t diagram[WATER_STAR_COUNT],
+                                       int center_x, int center_y, int width, int height)
+{
+    bool members[WATER_STAR_COUNT] = {false};
+    bool has_visible_link = false;
+    for (unsigned i = 0; i < water_star_link_count; ++i) {
+        const water_star_link_t link = water_star_links[i];
+        if (link.constellation == id) {
+            members[link.start] = members[link.end] = true;
+            has_visible_link |= sky[link.start].size && sky[link.end].size;
+        }
+    }
+    memset(diagram, 0, WATER_STAR_COUNT * sizeof(*diagram));
+    int left = 32767, right = -32768, top = 32767, bottom = -32768;
+    int anchor = -1;
+    for (unsigned i = 0; i < WATER_STAR_COUNT; ++i) {
+        if (!members[i] || (has_visible_link && !sky[i].size)) continue;
+        if (has_visible_link) {
+            diagram[i] = sky[i];
+        } else {
+            if (anchor < 0) anchor = i;
+            const double delta = remainder(constellation_stars[i].ra - constellation_stars[anchor].ra, 360.0);
+            const double compression = cos(constellation_stars[anchor].dec * DEG);
+            diagram[i] = (water_star_t){
+                .x = (int)(-100 * delta * compression),
+                .y = (int)(-100 * constellation_stars[i].dec),
+                .size = constellation_stars[i].size,
+            };
+        }
+        const water_star_t star = diagram[i];
+        if (star.x < left) left = star.x;
+        if (star.x > right) right = star.x;
+        if (star.y < top) top = star.y;
+        if (star.y > bottom) bottom = star.y;
+    }
+    if (left > right) return;
+    const double scale_x = (double)width / (right > left ? right - left : 1);
+    const double scale_y = (double)height / (bottom > top ? bottom - top : 1);
+    const double scale = scale_x < scale_y ? scale_x : scale_y;
+    for (unsigned i = 0; i < WATER_STAR_COUNT; ++i) {
+        if (!diagram[i].size) continue;
+        diagram[i].x = center_x + (int)lround((diagram[i].x - (left + right) / 2.0) * scale);
+        diagram[i].y = center_y + (int)lround((diagram[i].y - (top + bottom) / 2.0) * scale);
+    }
 }
 
 void water_clock_stars(int64_t local_seconds, water_location_t where, water_star_t stars[WATER_STAR_COUNT])
@@ -371,17 +413,12 @@ static horizontal_t horizontal(double lon, double lat, double distance, double o
     };
 }
 
-static water_body_t project(horizontal_t body, double horizon, int brightness)
+static water_body_t project(horizontal_t body, int brightness)
 {
-    /* The illustrated disk is enlarged. Ease its upper edge through the waterline. */
-    const double rise = clamp(body.altitude / 6.0, 0, 1);
-    const double normal_y = sky_y(clamp(body.altitude + horizon / DEG, 0, 90));
-    const double hidden_y = WATER_HORIZON_Y + WATER_BODY_RADIUS;
     return (water_body_t){
         .x = sky_x(body.hour_angle, body.horizon_angle),
-        .y = (int)lround(hidden_y + (normal_y - hidden_y) * rise),
+        .y = (int)lround(sky_y(body.altitude)),
         .visibility = (int)lround(brightness * clamp(body.altitude / 9.0, 0, 1)),
-        .above_horizon = body.altitude >= 0,
     };
 }
 
@@ -445,8 +482,8 @@ water_sky_t water_clock_sky(int64_t local_seconds, water_location_t where)
     const int light = (int)lround(WATER_LIGHT_DAY * daylight);
     const int moon_brightness = (int)lround((WATER_LIGHT_DAY - light / 2) * (1.0 + phase) / 2.0);
     return (water_sky_t){
-        .sun = project(sun, SUN_HORIZON, WATER_LIGHT_DAY),
-        .moon = project(moon, moon_horizon, moon_brightness),
+        .sun = project(sun, WATER_LIGHT_DAY),
+        .moon = project(moon, moon_brightness),
         .light = light,
         .moon_x = (int)lround(right * scale),
         .moon_y = (int)lround(down * scale),

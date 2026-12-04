@@ -13,15 +13,12 @@
 #include "esp_wifi.h"
 #include "mbedtls/platform_util.h"
 #include "mosaico_shared.h"
-#include "nvs.h"
 #include "water_network_time.h"
 
 static const char *TAG = "water_time";
 static esp_timer_handle_t reconnect_timer;
 static bool has_ip;
 static int startup_status = APP_WATER_TIME_PENDING;
-static const char *const clock_namespace = "water_clock";
-static const char *const clock_key = "last_time";
 
 app_water_time_status_t water_network_time_status(int64_t *unix_seconds)
 {
@@ -30,35 +27,6 @@ app_water_time_status_t water_network_time_status(int64_t *unix_seconds)
         *unix_seconds = (int64_t)time(NULL);
     }
     return (app_water_time_status_t)status;
-}
-
-int64_t water_network_time_load(void)
-{
-    nvs_handle_t nvs;
-    int64_t saved = 0;
-    if (nvs_open(clock_namespace, NVS_READONLY, &nvs) == ESP_OK) {
-        nvs_get_i64(nvs, clock_key, &saved);
-        nvs_close(nvs);
-    }
-    return saved;
-}
-
-void water_network_time_save(int64_t unix_seconds)
-{
-    nvs_handle_t nvs;
-    esp_err_t err = nvs_open(clock_namespace, NVS_READWRITE, &nvs);
-    if (err == ESP_OK) {
-        err = nvs_set_i64(nvs, clock_key, unix_seconds);
-        if (err == ESP_OK) {
-            err = nvs_commit(nvs);
-        }
-        nvs_close(nvs);
-    }
-    if (err != ESP_OK) {
-        ESP_LOGW(TAG, "Unable to save the clock (%s)", esp_err_to_name(err));
-    } else {
-        ESP_LOGI(TAG, "Clock checkpoint saved");
-    }
 }
 
 bool water_network_ready(void)

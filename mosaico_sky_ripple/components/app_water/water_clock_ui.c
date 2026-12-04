@@ -1,30 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "water_clock_ui.h"
 
-#include <stdio.h>
 #include <stdlib.h>
-#include <string.h>
 
 #include "water_state.h"
 
 enum {
-    CLOCK_LEFT = 22,
-    CLOCK_TOP = 10,
-    CLOCK_WIDTH = 118,
-    CLOCK_HEIGHT = 51,
-    CONSTELLATION_LABEL_MIN_Y = 80,
-    PANEL_LEFT = 20,
-    PANEL_TOP = 142,
-    PANEL_WIDTH = 440,
-    PANEL_HEIGHT = 214,
-    FIELD_LEFT = 33,
-    FIELD_WIDTH = 83,
-    FIELD_COUNT = 5,
-    STEP_UP_TOP = 203,
-    STEP_DOWN_TOP = 270,
-    STEP_HEIGHT = 28,
-    ACTION_TOP = 310,
-    ACTION_HEIGHT = 33,
     SLIDER_LEFT = 27,
     SLIDER_RIGHT = 453,
     SLIDER_X = (SLIDER_LEFT + SLIDER_RIGHT) / 2,
@@ -81,7 +62,7 @@ bool water_clock_ui_slider_pointer(water_clock_ui_t *view, int x, int y,
 {
     const int bounded = x < SLIDER_LEFT ? SLIDER_LEFT : x > SLIDER_RIGHT ? SLIDER_RIGHT : x;
     if (!view->dragging) {
-        if (view->open || !pressed || !new_press ||
+        if (!pressed || !new_press ||
                 !inside(x, SLIDER_LEFT - 12, SLIDER_RIGHT - SLIDER_LEFT + 25) ||
                 !inside(y, SLIDER_Y - 19, 39)) {
             return false;
@@ -128,64 +109,6 @@ int64_t water_clock_ui_display_seconds(water_clock_ui_t *view, int64_t live_seco
     return view->previewing ? view->preview_seconds : live_seconds;
 }
 
-static int cycle(int value, int step, int low, int high)
-{
-    value += step;
-    return value > high ? low : (value < low ? high : value);
-}
-
-static void adjust(water_datetime_t *date, int index, int step)
-{
-    switch (index) {
-    case 0: date->year = cycle(date->year, step, WATER_CLOCK_FIRST_YEAR, WATER_CLOCK_LAST_YEAR); break;
-    case 1: date->month = cycle(date->month, step, 1, 12); break;
-    case 2: date->day = cycle(date->day, step, 1, water_clock_month_days(date->year, date->month)); break;
-    case 3: date->hour = cycle(date->hour, step, 0, 23); break;
-    case 4: date->minute = cycle(date->minute, step, 0, 59); break;
-    }
-    const int last_day = water_clock_month_days(date->year, date->month);
-    if (date->day > last_day) {
-        date->day = last_day;
-    }
-}
-
-bool water_clock_ui_tap(water_clock_ui_t *view, water_clock_t *clock, uint64_t now_ms,
-                        int x, int y, bool *time_applied)
-{
-    *time_applied = false;
-    if (!view->open) {
-        if (!inside(x, CLOCK_LEFT, CLOCK_WIDTH) || !inside(y, CLOCK_TOP, CLOCK_HEIGHT)) {
-            return false;
-        }
-        view->draft = water_clock_date(water_clock_now(clock, now_ms));
-        view->previewing = false;
-        view->return_ms = 0;
-        view->open = true;
-        return true;
-    }
-    if (inside(y, ACTION_TOP, ACTION_HEIGHT) && inside(x, FIELD_LEFT, FIELD_COUNT * FIELD_WIDTH)) {
-        if (x >= PANEL_LEFT + PANEL_WIDTH / 2) {
-            view->draft.second = 0;
-            *time_applied = water_clock_set(clock, view->draft, now_ms);
-        }
-        view->open = false;
-        return true;
-    }
-    if (!inside(x, FIELD_LEFT, FIELD_COUNT * FIELD_WIDTH)) {
-        return false;
-    }
-    const int field = (x - FIELD_LEFT) / FIELD_WIDTH;
-    if (inside(y, STEP_UP_TOP, STEP_HEIGHT)) {
-        adjust(&view->draft, field, 1);
-        return true;
-    }
-    if (inside(y, STEP_DOWN_TOP, STEP_HEIGHT)) {
-        adjust(&view->draft, field, -1);
-        return true;
-    }
-    return false;
-}
-
 static uint16_t blend(uint16_t background, uint16_t color, unsigned opacity)
 {
     const unsigned inverse = WATER_LABEL_OPACITY - opacity;
@@ -224,7 +147,7 @@ static void text_opacity(const esp_gsp_canvas_surface_t *s, int x, int y, const 
     if (y >= s->y + s->height || y + 14 <= s->y) {
         return;
     }
-    for (; *value; ++value, x += 12) {
+    for (; *value; ++value, x += WATER_LABEL_ADVANCE) {
         const uint8_t *glyph = glyphs[(unsigned char)*value];
         for (int row = 0; row < 7; ++row) {
             for (int col = 0; col < 5; ++col) {
@@ -239,6 +162,13 @@ static void text_opacity(const esp_gsp_canvas_surface_t *s, int x, int y, const 
 static void text(const esp_gsp_canvas_surface_t *s, int x, int y, const char *value, uint16_t color)
 {
     text_opacity(s, x, y, value, color, WATER_LABEL_OPACITY);
+}
+
+void water_clock_ui_draw_star_name(const esp_gsp_canvas_surface_t *surface,
+                                   int x, int y, const char *name, unsigned opacity)
+{
+    text_opacity(surface, x + 1, y + 1, name, 0x08a5, opacity);
+    text_opacity(surface, x, y, name, 0xe73f, opacity);
 }
 
 void water_clock_ui_draw_loading(const esp_gsp_canvas_surface_t *surface, unsigned phase)
@@ -257,21 +187,6 @@ void water_clock_ui_draw_loading(const esp_gsp_canvas_surface_t *surface, unsign
     text(surface, 168, 256, "SYNCING TIME", 0xe73f);
 }
 
-void water_clock_ui_draw_star_name(const esp_gsp_canvas_surface_t *surface,
-                                   const char *name, int x, int y, unsigned opacity)
-{
-    const int margin = 8;
-    const int width = (int)strlen(name) * 12;
-    int left = x - width / 2;
-    if (left < margin) {
-        left = margin;
-    } else if (left > WATER_WIDTH - margin - width) {
-        left = WATER_WIDTH - margin - width;
-    }
-    const int top = y - 24 > CONSTELLATION_LABEL_MIN_Y ? y - 24 : CONSTELLATION_LABEL_MIN_Y;
-    text_opacity(surface, left + 1, top + 1, name, 0x0844, opacity);
-    text_opacity(surface, left, top, name, 0xe73f, opacity);
-}
 
 static void draw_slider(const esp_gsp_canvas_surface_t *surface, int offset)
 {
@@ -292,31 +207,5 @@ static void draw_slider(const esp_gsp_canvas_surface_t *surface, int offset)
 void water_clock_ui_draw(const water_clock_ui_t *view,
                          const esp_gsp_canvas_surface_t *surface)
 {
-    static const char *const fields[FIELD_COUNT] = {"YEAR", "MONTH", "DAY", "HOUR", "MIN"};
-    char value[32];
-    if (!view->open) {
-        draw_slider(surface, view->display_offset);
-        return;
-    }
-    if (surface->y >= PANEL_TOP + PANEL_HEIGHT || surface->y + surface->height <= PANEL_TOP) {
-        return;
-    }
-    const water_datetime_t *draft = &view->draft;
-    const int numbers[FIELD_COUNT] = {draft->year, draft->month, draft->day, draft->hour, draft->minute};
-    fill(surface, PANEL_LEFT, PANEL_TOP, PANEL_WIDTH, PANEL_HEIGHT, 0x1106);
-    text(surface, PANEL_LEFT + 17, PANEL_TOP + 13, "CLOCK", 0xffff);
-    for (int i = 0; i < FIELD_COUNT; ++i) {
-        const int x = FIELD_LEFT + i * FIELD_WIDTH;
-        fill(surface, x, STEP_UP_TOP, FIELD_WIDTH - 5, STEP_HEIGHT, 0x230c);
-        fill(surface, x, STEP_DOWN_TOP, FIELD_WIDTH - 5, STEP_HEIGHT, 0x230c);
-        text(surface, x + 7, STEP_UP_TOP - 22, fields[i], 0xaef8);
-        text(surface, x + 34, STEP_UP_TOP + 7, "+", 0xffff);
-        snprintf(value, sizeof(value), i == 0 ? "%04d" : "%02d", numbers[i]);
-        text(surface, x + (i == 0 ? 16 : 28), STEP_UP_TOP + 36, value, 0xffff);
-        text(surface, x + 34, STEP_DOWN_TOP + 7, "-", 0xffff);
-    }
-    fill(surface, FIELD_LEFT, ACTION_TOP, 201, ACTION_HEIGHT, 0x230c);
-    fill(surface, 240, ACTION_TOP, 203, ACTION_HEIGHT, 0x348e);
-    text(surface, 96, ACTION_TOP + 9, "CANCEL", 0xe73e);
-    text(surface, 312, ACTION_TOP + 9, "APPLY", 0xffff);
+    draw_slider(surface, view->display_offset);
 }

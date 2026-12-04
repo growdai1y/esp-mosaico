@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "water_state.h"
 
+#include <stdlib.h>
+
 typedef struct {
     uint8_t r;
     uint8_t g;
@@ -177,9 +179,7 @@ bool water_state_set_weather(water_state_t *state, const water_weather_t *readin
 
 static bool body_changed(water_body_t before, water_body_t after)
 {
-    return before.above_horizon != after.above_horizon ||
-           (after.above_horizon &&
-            (before.x != after.x || before.y != after.y || before.visibility != after.visibility));
+    return before.x != after.x || before.y != after.y || before.visibility != after.visibility;
 }
 
 bool water_state_set_sky(water_state_t *state, water_sky_t lighting)
@@ -193,9 +193,8 @@ bool water_state_set_sky(water_state_t *state, water_sky_t lighting)
     }
     state->lighting = lighting;
     state->has_lighting = true;
-    const bool moon_phase_changed = lighting.moon.above_horizon &&
-        (lighting.moon_x != before.moon_x || lighting.moon_y != before.moon_y ||
-         lighting.moon_z != before.moon_z);
+    const bool moon_phase_changed = lighting.moon_x != before.moon_x ||
+        lighting.moon_y != before.moon_y || lighting.moon_z != before.moon_z;
     return palette_changed || body_changed(before.sun, lighting.sun) ||
            body_changed(before.moon, lighting.moon) || moon_phase_changed;
 }
@@ -261,13 +260,13 @@ static bool moon_lit(const water_sky_t *light, int x, int y)
 }
 
 static void celestial_disk(const water_state_t *state, const clip_t *clip,
-                           water_body_t body, uint16_t color, bool moon, int opacity)
+                           water_body_t body, uint16_t color, bool moon, int opacity,
+                           const uint16_t *waterline)
 {
     const int cx = body.x;
     const int cy = body.y;
     const int first = max(-LIGHT_RADIUS, clip->y - cy);
-    /* The far horizon hides the disk even when nearby water dips below it. */
-    const int last = min(LIGHT_RADIUS, min(clip->bottom, HORIZON) - cy - 1);
+    const int last = min(LIGHT_RADIUS, clip->bottom - cy - 1);
     const bool full_moon = state->lighting.moon_z >= WATER_LIGHT_DAY - 1;
     for (int dy = first; dy <= last; ++dy) {
         const int y = cy + dy;
@@ -277,15 +276,18 @@ static void celestial_disk(const water_state_t *state, const clip_t *clip,
         }
         const int left = max(clip->x, cx - dx);
         const int right = min(clip->right, cx + dx + 1);
-        if (opacity == WATER_LIGHT_TWILIGHT && (!moon || full_moon) && y < state->surface_min) {
+        if (opacity == WATER_LIGHT_TWILIGHT && (!moon || full_moon) &&
+            (!waterline || y < state->surface_min)) {
             span(clip, y, left, right, color);
         } else {
             uint16_t *row = clip->pixels + (size_t)(y - clip->y) * clip->stride;
             for (int x = left; x < right; ++x) {
-                if (y < state->surface[x] && (!moon || full_moon || moon_lit(&state->lighting, x - cx, dy))) {
-                    uint16_t *pixel = &row[x - clip->x];
-                    *pixel = opacity == WATER_LIGHT_TWILIGHT ? color : mix_565(*pixel, color, opacity);
+                if ((waterline && y >= waterline[x]) ||
+                    (moon && !full_moon && !moon_lit(&state->lighting, x - cx, dy))) {
+                    continue;
                 }
+                uint16_t *pixel = &row[x - clip->x];
+                *pixel = opacity == WATER_LIGHT_TWILIGHT ? color : mix_565(*pixel, color, opacity);
             }
         }
     }
@@ -293,17 +295,19 @@ static void celestial_disk(const water_state_t *state, const clip_t *clip,
 
 static void constellation_line(const water_state_t *state, const clip_t *clip,
                                water_star_t start, water_star_t end, uint16_t tint, int brightness,
-                               int edge_brightness)
+                               int edge_brightness, int width, const uint16_t *horizon)
 {
     const int dx = max(start.x, end.x) - min(start.x, end.x);
     const int dy = min(start.y, end.y) - max(start.y, end.y);
     const bool edge = edge_brightness > 0;
-    /* Place the shadow across the line so it never replaces its white center. */
-    const int shadow_x = edge && -dy > dx;
-    const int shadow_y = edge && !shadow_x;
-    if (!start.size || !end.size || max(start.y, end.y) + shadow_y < clip->y ||
-        min(start.y, end.y) >= clip->bottom || max(start.x, end.x) + shadow_x < clip->x ||
-        min(start.x, end.x) >= clip->right) {
+    const bool steep = -dy > dx;
+    const int first = -(width - 1) / 2;
+    const int last = width / 2;
+    const int shadow_x = steep ? last + 1 : 0;
+    const int shadow_y = steep ? 0 : last + 1;
+    if (!start.size || !end.size || max(start.y, end.y) + width < clip->y ||
+        min(start.y, end.y) - width >= clip->bottom || max(start.x, end.x) + width < clip->x ||
+        min(start.x, end.x) - width >= clip->right) {
         return;
     }
     int x = start.x;
@@ -315,13 +319,18 @@ static void constellation_line(const water_state_t *state, const clip_t *clip,
         const int edge_x = x + shadow_x;
         const int edge_y = y + shadow_y;
         if (edge && edge_x >= clip->x && edge_x < clip->right &&
-            edge_y >= clip->y && edge_y < clip->bottom && edge_y < state->surface[edge_x]) {
+            edge_y >= clip->y && edge_y < clip->bottom &&
+            (!horizon || edge_y < horizon[edge_x])) {
             span(clip, edge_y, edge_x, edge_x + 1,
                  mix_565(state->sky[edge_y], 0x192a, edge_brightness));
         }
-        if (x >= clip->x && x < clip->right && y >= clip->y && y < clip->bottom &&
-            y < state->surface[x]) {
-            span(clip, y, x, x + 1, mix_565(state->sky[y], tint, brightness));
+        for (int offset = first; offset <= last; ++offset) {
+            const int px = steep ? x + offset : x;
+            const int py = steep ? y : y + offset;
+            if (px >= clip->x && px < clip->right && py >= clip->y && py < clip->bottom &&
+                (!horizon || py < horizon[px])) {
+                span(clip, py, px, px + 1, mix_565(state->sky[py], tint, brightness));
+            }
         }
         if (x == end.x && y == end.y) {
             break;
@@ -338,54 +347,59 @@ static void constellation_line(const water_state_t *state, const clip_t *clip,
     }
 }
 
-static void draw_stars(const water_state_t *state, const clip_t *clip, int light)
+static void draw_stars(const water_state_t *state, const clip_t *clip, int light, const uint16_t *horizon)
 {
-    if (clip->y >= HORIZON) {
+    if (clip->y >= HORIZON + state->constellation_style.star_size - 1) {
         return;
     }
     const int darkness = max(0, WATER_LIGHT_TWILIGHT / 2 - light);
     const int daylight = min(light, WATER_LIGHT_TWILIGHT);
-    const uint16_t line_tint = mix_565(0x9ddb, 0xf7ff, daylight);
+    const water_constellation_style_t style = state->constellation_style;
+    const uint16_t line_tint = water_constellation_color(style.line_color, mix_565(0x9ddb, 0xf7ff, daylight));
+    const uint16_t star_tint = water_constellation_color(style.star_color, 0xe73f);
     const int clarity = WATER_LIGHT_TWILIGHT - state->weather.clouds * 5 - state->weather.fog * 5;
     const int line_brightness = max(1, (5 + daylight / 4) * clarity / WATER_LIGHT_TWILIGHT);
     const int edge_brightness = daylight * clarity / (8 * WATER_LIGHT_TWILIGHT);
     for (unsigned i = 0; i < water_star_link_count; ++i) {
         const water_star_link_t link = water_star_links[i];
         constellation_line(state, clip, state->stars[link.start], state->stars[link.end],
-                           line_tint, line_brightness, edge_brightness);
+                           line_tint, line_brightness, edge_brightness, style.line_width, horizon);
     }
     for (unsigned i = 0; i < WATER_STAR_COUNT; ++i) {
         const water_star_t star = state->stars[i];
         const int x = star.x;
         const int y = star.y;
-        if (!star.size || y < clip->y || y >= clip->bottom || y >= state->surface[x]) {
-            continue;
-        }
+        if (!star.size || (horizon && y >= horizon[x])) continue;
         const int brightness = max(4 + star.size + daylight / 8, darkness * (star.size + 1) / 3);
-        const uint16_t color = mix_565(state->sky[y], 0xe73f, max(1, brightness * clarity / WATER_LIGHT_TWILIGHT));
-        span(clip, y, x, x + 1, color);
+        const int opacity = max(1, brightness * clarity / WATER_LIGHT_TWILIGHT);
+        const int radius = style.star_size - 1;
         const bool wide = star.size == 3 || (star.size == 2 && daylight == WATER_LIGHT_TWILIGHT);
-        if (wide && x + 1 < WATER_WIDTH && y < state->surface[x + 1]) {
-            span(clip, y, x + 1, x + 2, color);
+        for (int py = max(clip->y, y - radius); py <= y + radius && py < clip->bottom; ++py) {
+            const int reach = radius - abs(py - y);
+            const uint16_t color = mix_565(state->sky[py], star_tint, opacity);
+            for (int px = max(clip->x, x - reach); px <= x + reach + wide && px < clip->right; ++px) {
+                if (!horizon || py < horizon[px]) span(clip, py, px, px + 1, color);
+            }
         }
     }
 }
 
-static void sky_details(const water_state_t *state, const clip_t *clip)
+static void sky_details(const water_state_t *state, const clip_t *clip, const uint16_t *waterline)
 {
     const water_sky_t light = state->lighting;
-    draw_stars(state, clip, light.light);
+    draw_stars(state, clip, light.light, waterline);
     const int clarity = WATER_LIGHT_TWILIGHT - state->weather.clouds * 5 - state->weather.fog * 5;
-    if (light.moon.above_horizon && light.moon_z > -WATER_LIGHT_DAY + 1) {
+    if (light.moon_z > -WATER_LIGHT_DAY + 1) {
         const int opacity = WATER_LIGHT_TWILIGHT -
             (WATER_LIGHT_TWILIGHT - DAY_MOON_OPACITY) * light.light / WATER_LIGHT_DAY;
-        celestial_disk(state, clip, light.moon, 0xdedf, true, max(1, opacity * clarity / WATER_LIGHT_TWILIGHT));
+        celestial_disk(state, clip, light.moon, 0xdedf, true,
+                       max(1, opacity * clarity / WATER_LIGHT_TWILIGHT), waterline);
     }
-    if (light.sun.above_horizon) {
-        const uint16_t low_sun = light.dawn ? 0xfed0 : 0xfd8b;
-        const uint16_t sun_color = mix_565(low_sun, 0xff32, max(0, light.light - WATER_LIGHT_TWILIGHT));
-        celestial_disk(state, clip, light.sun, sun_color, false, clarity);
-    }
+    /* The illustrated return arc carries the disk while daylight follows solar altitude. */
+    const uint16_t low_sun = light.dawn ? 0xfed0 : 0xfd8b;
+    const uint16_t sun_color = mix_565(low_sun, 0xff32, max(0, light.light - WATER_LIGHT_TWILIGHT));
+    const int sun_opacity = max(10, clarity - max(0, light.sun.y - HORIZON) / 16);
+    celestial_disk(state, clip, light.sun, sun_color, false, sun_opacity, waterline);
 }
 
 static void water_row(const water_state_t *state, const clip_t *clip,
@@ -523,60 +537,92 @@ static int weather_x(int x)
     return wrapped < 0 ? wrapped + WATER_WIDTH : wrapped;
 }
 
-typedef struct {
-    int8_t x, y;
-    uint8_t radius_x, radius_y;
-} cloud_lobe_t;
+#include "water_cloud_banks.inc"
 
-static void clouds(const water_state_t *state, const clip_t *clip)
+enum {
+    CLOUD_SUBPIXEL = 32,
+    CLOUD_SAMPLE = 2 * CLOUD_SUBPIXEL,
+    CLOUD_DENSITY_MAX = 15,
+    CLOUD_BOTTOM = 214,
+};
+
+typedef struct {
+    const uint8_t *density;
+    int16_t x;
+    uint8_t y, width, height, speed;
+} cloud_bank_t;
+
+static unsigned cloud_density(const uint8_t *row, unsigned x)
 {
-    if (!state->weather.clouds || clip->y >= 214 || clip->bottom <= WATER_WEATHER_TOP) return;
-    static const uint8_t profile[] = {64, 64, 63, 62, 60, 58, 55, 52, 48, 42, 35, 26, 6};
-    static const struct {
-        uint16_t x;
-        uint8_t y, pace, count;
-        cloud_lobe_t lobes[4];
-    } shapes[] = {
-        {53, 116, 5, 4, {{-46, 6, 28, 8}, {-20, -1, 29, 14}, {10, -13, 27, 21}, {39, 2, 34, 11}}},
-        {260,  96, 9, 3, {{-37, 0, 42, 7}, {8, -4, 53, 10}, {60, 1, 29, 6}}},
-        {411, 151, 6, 4, {{-52, 1, 46, 15}, {-19, -10, 39, 23}, {24, -5, 38, 18}, {62, 6, 39, 10}}},
-        {165, 168, 7, 4, {{-50, 3, 38, 13}, {-20, -5, 30, 17}, {14, -15, 34, 22}, {45, 0, 41, 13}}},
-        {318, 185, 4, 3, {{-44, -2, 56, 9}, {1, -8, 53, 15}, {53, -1, 47, 11}}},
+    return (row[x / 2] >> (x % 2 ? 0 : 4)) & CLOUD_DENSITY_MAX;
+}
+
+static unsigned cloud_sample(const uint8_t *row, int u)
+{
+    const unsigned x = (unsigned)u / CLOUD_SAMPLE;
+    const unsigned blend = (unsigned)u % CLOUD_SAMPLE;
+    return cloud_density(row, x) * (CLOUD_SAMPLE - blend) + cloud_density(row, x + 1) * blend;
+}
+
+static void cloud_bank_row(uint8_t *coverage, const clip_t *clip, const cloud_bank_t *bank,
+                           int left, int y)
+{
+    if (y < 0 || y >= 2 * (bank->height - 1)) return;
+    const int stride = (bank->width + 1) / 2;
+    const uint8_t *near = bank->density + y / 2 * stride;
+    const int first = max(clip->x, (left + CLOUD_SUBPIXEL - 1) / CLOUD_SUBPIXEL);
+    const int end = left + (bank->width - 1) * CLOUD_SAMPLE;
+    const int last = min(clip->right, (end + CLOUD_SUBPIXEL - 1) / CLOUD_SUBPIXEL);
+    int u = first * CLOUD_SUBPIXEL - left;
+    for (int x = first; x < last; ++x, u += CLOUD_SUBPIXEL) {
+        unsigned density = cloud_sample(near, u);
+        if (y % 2) density = (density + cloud_sample(near + stride, u) + 1) / 2;
+        const unsigned alpha = (density * WATER_LIGHT_TWILIGHT + CLOUD_DENSITY_MAX * CLOUD_SAMPLE / 2) /
+                               (CLOUD_DENSITY_MAX * CLOUD_SAMPLE);
+        coverage[x] = max(coverage[x], alpha);
+    }
+}
+
+static void clouds(const water_state_t *state, const clip_t *clip, const uint16_t *waterline)
+{
+    if (!state->weather.clouds || clip->y >= CLOUD_BOTTOM || clip->bottom <= WATER_WEATHER_TOP) return;
+    static const cloud_bank_t banks[] = {
+        {cloud_bank_0, -28, 78, 125, 32, 5},
+        {cloud_bank_1, 179, 76, 128, 22, 8},
+        {cloud_bank_2, 275, 103, 145, 36, 6},
+        {cloud_bank_3, 37, 121, 143, 34, 7},
+        {cloud_bank_4, 244, 141, 148, 32, 4},
     };
-    const int tick = state->steps / WATER_WEATHER_STEPS_PER_FRAME;
-    const int wind = (tick % (WATER_WIDTH * 768)) * state->weather.wind_x / 768;
+    const int period = WATER_WIDTH * CLOUD_SUBPIXEL;
+    const int tick = (state->steps / WATER_WEATHER_STEPS_PER_FRAME) % (unsigned)period;
+    const int wind = min(8, max(-8, state->weather.wind_x / 10));
     const bool storm = state->weather.clouds == 4;
-    const bool day = state->lighting.light > WATER_LIGHT_TWILIGHT;
-    const uint16_t body = storm ? (day ? 0x6371 : 0x3190) : (day ? 0xc67a : 0x4a75);
+    const int daylight = state->lighting.light / 2;
+    const uint16_t body = storm ? mix_565(0x39ca, 0x7c51, daylight) : mix_565(0x6371, 0xc69b, daylight);
+    const int strength = storm ? 12 + daylight / 6 : 7 + daylight / 8;
     const int count = state->weather.clouds + 1;
+    int positions[sizeof(banks) / sizeof(banks[0])];
     for (int i = 0; i < count; ++i) {
-        const int cx = weather_x(shapes[i].x + tick / shapes[i].pace + wind * (2 + i % 3));
-        const int cy = shapes[i].y + (storm ? 6 : 0);
-        for (int row = max(clip->y, max(WATER_WEATHER_TOP, cy - 37));
-                row < min(clip->bottom, cy + 23); ++row) {
-            int left = WATER_WIDTH, right = -WATER_WIDTH;
-            int opacity = 0;
-            for (int j = 0; j < shapes[i].count; ++j) {
-                const cloud_lobe_t lobe = shapes[i].lobes[j];
-                const int shifted = row - cy - lobe.y;
-                const int distance = shifted < 0 ? -shifted : shifted;
-                if (distance > lobe.radius_y) continue;
-                const int shape = profile[distance * 12 / lobe.radius_y];
-                const int width = lobe.radius_x * shape / 64;
-                left = min(left, lobe.x - width);
-                right = max(right, lobe.x + width);
-                opacity = max(opacity, shape * (storm ? 23 : 18) / 64);
-            }
-            if (left >= right) continue;
-            const uint16_t base = state->sky[row];
-            const uint16_t rim = mix_565(base, body, opacity / 3);
-            const uint16_t middle = mix_565(base, body, opacity * 2 / 3);
-            const uint16_t core = mix_565(base, body, opacity);
-            for (int wrap = -WATER_WIDTH; wrap <= WATER_WIDTH; wrap += WATER_WIDTH) {
-                const int x = cx + wrap;
-                span(clip, row, x + left - 8, x + right + 9, rim);
-                span(clip, row, x + left, x + right + 1, middle);
-                span(clip, row, x + left + 8, x + right - 7, core);
+        const int phase = (banks[i].x * CLOUD_SUBPIXEL + tick * (banks[i].speed + wind)) % period;
+        positions[i] = phase < 0 ? phase + period : phase;
+    }
+
+    for (int row = max(clip->y, WATER_WEATHER_TOP); row < min(clip->bottom, CLOUD_BOTTOM); ++row) {
+        uint8_t coverage[WATER_WIDTH] = {0};
+        for (int i = 0; i < count; ++i) {
+            const int y = row - banks[i].y - (storm ? 6 : 0);
+            cloud_bank_row(coverage, clip, &banks[i], positions[i] - period, y);
+            cloud_bank_row(coverage, clip, &banks[i], positions[i], y);
+        }
+        uint16_t colors[WATER_LIGHT_TWILIGHT + 1];
+        for (int i = 1; i <= WATER_LIGHT_TWILIGHT; ++i) {
+            const int weight = (i * strength + WATER_LIGHT_TWILIGHT / 2) / WATER_LIGHT_TWILIGHT;
+            colors[i] = mix_565(state->sky[row], body, weight);
+        }
+        uint16_t *out = clip->pixels + (size_t)(row - clip->y) * clip->stride;
+        for (int x = clip->x; x < clip->right; ++x) {
+            if (coverage[x] && (!waterline || row < waterline[x])) {
+                out[x - clip->x] = colors[coverage[x]];
             }
         }
     }
@@ -592,7 +638,7 @@ static void rain_ring(const water_state_t *state, const clip_t *clip, int x, int
     span(clip, y + 1, x - radius / 2, x + radius / 2 + 1, color);
 }
 
-static void precipitation(const water_state_t *state, const clip_t *clip)
+static void precipitation(const water_state_t *state, const clip_t *clip, const uint16_t *horizon)
 {
     const bool snow = state->weather.snow > 0;
     const int count = snow ? state->weather.snow : state->weather.rain;
@@ -607,7 +653,7 @@ static void precipitation(const water_state_t *state, const clip_t *clip)
         const int side = state->weather.wind_x * (y - WATER_WEATHER_TOP) / (snow ? 145 : 530);
         const int wobble = snow ? reflection_wave[(age * 7u + i * 19u) & 255u] / 8 : 0;
         const int x = weather_x((int)((seed / 977u + cycle * 43u) % WATER_WIDTH) + side + wobble);
-        const int waterline = state->surface[x];
+        const int waterline = horizon ? horizon[x] : WATER_HEIGHT;
         if (y >= waterline) {
             const int since = (y - waterline) / rate;
             if (!snow && i % 3 == 0 && since < 5) {
@@ -630,13 +676,73 @@ static void precipitation(const water_state_t *state, const clip_t *clip)
     }
 }
 
-void water_draw(const water_state_t *state, uint16_t *pixels, size_t stride,
-                int x, int y, int w, int h)
+static int view_index(int coordinate)
 {
-    if (w <= 0 || h <= 0 || x < 0 || y < 0 || x + w > WATER_WIDTH || y + h > WATER_HEIGHT) {
-        return;
+    return min(WATER_WIDTH - 1, max(0, coordinate / WATER_VIEW_FIXED));
+}
+
+void water_view_point(const water_state_t *state, int *x, int *y)
+{
+    const int center = WATER_WIDTH / 2;
+    const int dx = *x - center, dy = *y - center;
+    *x = view_index(center * WATER_VIEW_FIXED + dx * state->roll_cos - dy * state->roll_sin);
+    *y = view_index(center * WATER_VIEW_FIXED + dx * state->roll_sin + dy * state->roll_cos);
+}
+
+#define WATER_TRANSPARENT 0xf81fu
+
+void water_view_blit(const water_state_t *state, const uint16_t *scene, uint16_t *pixels, size_t stride,
+                     int x, int y, int width, int height)
+{
+    const int center = WATER_WIDTH / 2;
+    const int dx = x - center, dy = y - center;
+    int row_x = center * WATER_VIEW_FIXED + dx * state->roll_cos - dy * state->roll_sin;
+    int row_y = center * WATER_VIEW_FIXED + dx * state->roll_sin + dy * state->roll_cos;
+    const int slope = state->roll_sin;
+    const int last_delta = (width - 1) * slope;
+    const int water_top = state->visual_top * WATER_VIEW_FIXED;
+    for (int row = 0; row < height; ++row) {
+        int first = 0, last = width;
+        /* The cached water layer starts at visual_top. Along a screen row its
+         * local Y is monotonic, so skip the air with one span calculation. */
+        if (water_top > 0 && row_y + max(0, last_delta) < water_top) {
+            last = 0;
+        } else if (water_top > 0 && row_y + min(0, last_delta) < water_top) {
+            if (slope > 0) {
+                first = (water_top - row_y + slope - 1) / slope;
+            } else {
+                last = 1 + (row_y - water_top) / -slope;
+            }
+        }
+        int u = row_x + first * state->roll_cos, v = row_y + first * slope;
+        for (int col = first; col < last; ++col) {
+            const uint16_t color = scene[view_index(v) * WATER_WIDTH + view_index(u)];
+            if (color != WATER_TRANSPARENT) {
+                pixels[col] = color;
+            }
+            u += state->roll_cos;
+            v += state->roll_sin;
+        }
+        row_x -= state->roll_sin;
+        row_y += state->roll_cos;
+        pixels += stride;
     }
-    const clip_t clip = {pixels, stride, x, y, x + w, y + h};
+}
+
+static void draw_water_base(const water_state_t *state, const clip_t *clip, bool transparent)
+{
+    for (int row = clip->y; row < clip->bottom; ++row) {
+        const bool submerged = row >= state->surface_max;
+        const uint16_t background = transparent ? WATER_TRANSPARENT : state->sky[row];
+        span(clip, row, clip->x, clip->right, submerged ? state->fill[row] : background);
+        if (!submerged && row >= state->surface_min) {
+            water_row(state, clip, row, state->fill[row]);
+        }
+    }
+}
+
+static void water_details(const water_state_t *state, const clip_t *clip)
+{
     const water_colors_t *colors = &state->colors;
     water_body_t sun = state->lighting.sun;
     water_body_t moon = state->lighting.moon;
@@ -648,27 +754,49 @@ void water_draw(const water_state_t *state, uint16_t *pixels, size_t stride,
         moon.visibility = 0;
     }
     const water_body_t source = sun.visibility >= moon.visibility ? sun : moon;
-    for (int row = y; row < clip.bottom; ++row) {
-        const bool water_only = row >= state->surface_max;
-        span(&clip, row, x, clip.right, water_only ? state->fill[row] : state->sky[row]);
-        if (!water_only && row >= state->surface_min) {
-            water_row(state, &clip, row, state->fill[row]);
+    reflection(state, clip, colors, moon, true);
+    reflection(state, clip, colors, sun, false);
+    if (clip->bottom > state->surface_min && clip->y <= state->surface_max) {
+        for (int column = clip->x; column < clip->right; ++column) {
+            const int row = state->surface[column];
+            span(clip, row, column, column + 1, colors->foam);
         }
     }
-    clouds(state, &clip);
-    sky_details(state, &clip);
-    if (clip.bottom <= WATER_SKY_ROWS) {
-        precipitation(state, &clip);
+    droplets(state, clip, colors, source);
+}
+
+void water_draw(const water_state_t *state, uint16_t *pixels, size_t stride,
+                int x, int y, int w, int h)
+{
+    if (w <= 0 || h <= 0 || x < 0 || y < 0 || x + w > WATER_WIDTH || y + h > WATER_HEIGHT) {
         return;
     }
-    reflection(state, &clip, colors, moon, true);
-    reflection(state, &clip, colors, sun, false);
-    if (clip.bottom > state->surface_min && clip.y <= state->surface_max) {
-        for (int column = x; column < clip.right; ++column) {
-            const int row = state->surface[column];
-            span(&clip, row, column, column + 1, colors->foam);
-        }
+    const clip_t clip = {pixels, stride, x, y, x + w, y + h};
+    draw_water_base(state, &clip, false);
+    clouds(state, &clip, state->surface_min < CLOUD_BOTTOM ? state->surface : NULL);
+    sky_details(state, &clip, state->surface);
+    if (clip.bottom > state->visual_top) {
+        water_details(state, &clip);
     }
-    droplets(state, &clip, colors, source);
-    precipitation(state, &clip);
+    precipitation(state, &clip, state->surface);
+}
+
+void water_draw_fixed_sky(const water_state_t *state, uint16_t *pixels, size_t stride,
+                          int x, int y, int w, int h)
+{
+    const clip_t clip = {pixels, stride, x, y, x + w, y + h};
+    for (int row = y; row < clip.bottom; ++row) {
+        span(&clip, row, x, clip.right, state->sky[row]);
+    }
+    clouds(state, &clip, NULL);
+    sky_details(state, &clip, NULL);
+    precipitation(state, &clip, NULL);
+}
+
+void water_draw_layer(const water_state_t *state, uint16_t *pixels)
+{
+    const int top = state->visual_top;
+    const clip_t clip = {pixels + top * WATER_WIDTH, WATER_WIDTH, 0, top, WATER_WIDTH, WATER_HEIGHT};
+    draw_water_base(state, &clip, true);
+    water_details(state, &clip);
 }

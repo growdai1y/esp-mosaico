@@ -34,10 +34,11 @@ static void sample_tilt(void *ctx)
     while (true) {
         float x, y, z;
         if (bsp_imu_get_accel(&x, &y, &z) == ESP_OK) {
-            app_water_set_tilt(app, (int)(x * 1000.0f));
+            /* The accelerometer reports the reaction opposite to gravity. */
+            app_water_set_gravity(app, (int)(-x * 1000.0f), (int)(-y * 1000.0f));
             vTaskDelay(pdMS_TO_TICKS(20));
         } else {
-            app_water_set_tilt(app, 0);
+            app_water_set_gravity(app, 0, 0);
             vTaskDelay(pdMS_TO_TICKS(1000));
         }
     }
@@ -76,11 +77,12 @@ void app_main(void)
             .location = water_weather_load(),
             .select = water_weather_select,
             .read = water_weather_read,
+#ifdef MOSAICO_ESP32SIM_WEATHER
+            .sample = true,
+#endif
         },
         .clock_options = {
-            .saved_unix_seconds = water_network_time_load(),
             .read_time = water_network_time_status,
-            .save_time = water_network_time_save,
         },
     };
     ESP_ERROR_CHECK(iris_screen_mirror_init());
