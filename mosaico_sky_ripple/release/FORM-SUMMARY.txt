@@ -1,0 +1,1 @@
+A living sky and interactive water for ESP-Mosaico. Search cities in English or Korean to follow their local time and weather, explore day and night skies, and create ripples with touch and tilt.

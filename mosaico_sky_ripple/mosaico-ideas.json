@@ -1,0 +1,62 @@
+{
+  "schema": "mosaico-ideas/project-release/1",
+  "project": {
+    "title": "Sky Ripple",
+    "content_type": "software",
+    "category_id": 30,
+    "boards": [],
+    "tags": [
+      "Clock",
+      "Weather",
+      "Interactive",
+      "Water",
+      "Astronomy"
+    ],
+    "external_links": [
+      {
+        "label": "Source code",
+        "url": "https://github.com/growdai1y/esp-mosaico/tree/feat/sky-ripple-global-ui/mosaico_sky_ripple",
+        "platform": "github"
+      }
+    ]
+  },
+  "firmware": "dist/sky-ripple-1.1.1.irisfw",
+  "website": {
+    "readme": "release/README.md",
+    "changelog": "release/CHANGELOG.md",
+    "covers": [
+      "release/media/day.png",
+      "release/media/night.png",
+      "release/media/rain.png",
+      "release/media/fog.png",
+      "release/media/search-ko.png",
+      "release/media/city-results.png"
+    ],
+    "resources": [],
+    "attachments": [
+      "release/QUICKSTART.md",
+      "release/NOTICES.md",
+      "release/LICENSE.txt",
+      "release/FONT-LICENSE.txt",
+      "tools/region/OFL-NotoSansKR.txt",
+      "tools/timezones/LICENSE-tzdata.txt"
+    ]
+  },
+  "device": {
+    "default_locale": "en",
+    "presentations": {
+      "en": {
+        "name": "Sky Ripple",
+        "description": "A living sky and touch-responsive water. Search cities in English or Korean for local time and weather.",
+        "font": "components/app_water/ui/fonts/DejaVuSans-Bold.ttf",
+        "icon": "release/media/icon.png"
+      },
+      "zh-CN": {
+        "name": "Sky Ripple",
+        "description": "A living sky and touch-responsive water. Search cities in English or Korean for local time and weather.",
+        "font": "components/app_water/ui/fonts/DejaVuSans-Bold.ttf",
+        "icon": "release/media/icon.png"
+      }
+    }
+  }
+}

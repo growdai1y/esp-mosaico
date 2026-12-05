@@ -688,6 +688,7 @@ water_weather_edit_t water_weather_ui_pointer(water_weather_ui_t *view, int x, i
 
 void water_weather_ui_draw(const water_weather_ui_t *view, bool sample, const surface_t *s)
 {
+    (void)sample;
     water_ui_fill(s, 0, 0, WIDTH, HEIGHT, COLOR_BG);
     large_button(NULL, s, 24, 14, 56, 38, "<", COLOR_PANEL, COLOR_TEXT);
     large_text(s, 96, 21, "Weather settings", 360, COLOR_TEXT);
@@ -720,7 +721,7 @@ void water_weather_ui_draw(const water_weather_ui_t *view, bool sample, const su
     }
     large_button(NULL, s, 32, WEATHER_APPLY_Y, 416, WEATHER_ACTION_H, "Apply", COLOR_ACCENT, COLOR_BG);
     large_button(NULL, s, 32, WEATHER_LIVE_Y, 416, WEATHER_ACTION_H,
-           sample ? "Use sample weather" : "Use live weather", COLOR_PANEL, COLOR_TEXT);
+           "Use automatic weather", COLOR_PANEL, COLOR_TEXT);
 }
 
 static const char *weather_name(unsigned code)
@@ -746,6 +747,7 @@ static void home_label(const surface_t *s, int x, int y, const char *text, int w
 void water_region_ui_draw_home(water_datetime_t date, const water_city_t *city, int32_t utc_offset,
                                const water_weather_t *weather, bool manual, bool sample, const surface_t *s)
 {
+    (void)sample;
     (void)utc_offset;
     if (s->y < 84) {
         home_label(s, 26, 22, city ? city->name : "Select city", 224, 24);
@@ -770,7 +772,7 @@ void water_region_ui_draw_home(water_datetime_t date, const water_city_t *city, 
         home_label(s, 26, 359, line, 428, 28);
         snprintf(line, sizeof(line), "%u.%u m/s (%s)%s", weather->wind_tenths / 10u,
                  weather->wind_tenths % 10u, wind_direction(weather->wind_degrees),
-                 manual ? " Manual" : sample ? " Sample" : "");
+                 manual ? " Manual" : "");
         home_label(s, 26, 400, line, 428, 24);
     }
 }

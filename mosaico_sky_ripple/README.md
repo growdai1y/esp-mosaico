@@ -1,4 +1,4 @@
-# Sky Ripple — Global cities
+# Sky Ripple
 
 Sky Ripple is a 480 × 480 interactive sky and water app for ESP32-S31 Mosaico.
 Touch creates ripples and spray; the IMU keeps the water aligned with gravity.
@@ -7,9 +7,9 @@ weather, the Sun, Moon and constellations.
 
 ## Choose a city
 
-Tap the city/weather header to open **Search city**. Type a city, press **Search**,
+Tap the city/date/time area at the top to open **Search city**. Type a city, press **Search**,
 then tap a result. There is no map. Results show the city, administrative area,
-country and IANA timezone so similarly named places can be distinguished.
+and country so similarly named places can be distinguished.
 
 - **EN / KO** switches the touch keyboard between English and Korean input.
 - Korean composition and backspace are supported. Search for `서울시`, `화성시`,
@@ -23,7 +23,7 @@ country and IANA timezone so similarly named places can be distinguished.
   coordinates are preserved as **Saved location** until another city is chosen.
 
 Time synchronizes with SNTP as UTC. The clock displays the selected city's date,
-local time and UTC offset, including daylight saving and fractional offsets.
+local time, including daylight saving and fractional offsets.
 Bundled IANA data covers 2000–2099 and works offline under its published rules.
 The astronomy clock remains absolute: choosing a timezone changes the displayed
 calendar, not the instant used to calculate the sky. Weather is requested for the
@@ -38,7 +38,7 @@ selected timezone until synchronization succeeds.
 ## Controls
 
 - Touch or drag the water for ripples and spray, including while tilted.
-- Tap the city/weather header to search; hold it for 650 ms to preview weather.
+- Tap the top city/date/time area to search. Tap bottom weather/wind text for weather settings; holding either area for 650 ms also opens them.
 - The bottom rail previews ±12 hours; tap it to return to the running clock.
 - Tap a constellation to show its name; tap its visible name again for details.
   Hold a constellation to change star and line styling.
