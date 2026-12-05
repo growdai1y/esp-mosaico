@@ -15,3 +15,10 @@ The body-frame estimate is converted to screen coordinates separately: screen
 gravity is `(sensor_gravity.x, -sensor_gravity.y)`. In the user's upright pose
 (camera toward the viewer), measured acceleration is near `(0,+1,0)` g;
 the screen's downward gravity must therefore be near `(0,+1000)` mg.
+
+The device city-search worker uses Open-Meteo geocoding, a bundled Korean alias
+index and request generations to reject stale replies. Complete city metadata
+is saved as a versioned NVS record. Weather still uses only the chosen location;
+the display's local date is derived from its IANA zone without changing UTC or
+the astronomy reference. Unknown timezone identifiers are rejected. All network
+search work runs outside the rendering task.

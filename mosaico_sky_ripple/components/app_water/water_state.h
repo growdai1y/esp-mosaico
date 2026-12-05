@@ -85,6 +85,13 @@ typedef struct {
     bool has_lighting;
 } water_state_t;
 
+/* Stars and their hit targets fade out with daylight and opaque weather. */
+static inline bool water_stars_visible(const water_state_t *state)
+{
+    return state->lighting.light < WATER_LIGHT_TWILIGHT &&
+           state->weather.clouds * 5 + state->weather.fog * 5 < WATER_LIGHT_TWILIGHT;
+}
+
 void water_state_init(water_state_t *state);
 void water_state_sample_gravity(water_state_t *state, int gravity_x, int gravity_y,
                                 unsigned elapsed_ms);

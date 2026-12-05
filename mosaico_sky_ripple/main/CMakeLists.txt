@@ -1,4 +1,4 @@
-idf_component_register(SRCS "main.c" "water_network_time.c" "water_weather.c" "water_gravity.c"
+idf_component_register(SRCS "main.c" "water_network_time.c" "water_weather.c" "water_gravity.c" "water_places.c" "water_places_parse.c"
     PRIV_REQUIRES app_display app_water esp-mosaico-bsp esp_iris
         esp_mosaico_app_recovery esp_mosaico_gsp_bundle esp_mosaico_gsp_iris
         freertos nvs_flash log esp_wifi esp_netif esp_event esp_timer mbedtls esp_http_client)

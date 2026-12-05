@@ -21,8 +21,8 @@ endif()
 
 add_subdirectory("${ESP_GSP_COMPONENT_DIR}/tools/sim_bridge" sim_bridge)
 gsp_add_backend(water_backend
-    SOURCES ../app_water.c ../water_model.c ../water_render.c ../water_clock.c ../water_constellation.c ../water_clock_ui.c ../water_regions.c ../water_region_ui.c platform_pc.c
-    INCLUDE_DIRECTORIES ../include
+    SOURCES ../app_water.c ../water_model.c ../water_render.c ../water_clock.c ../water_constellation.c ../water_clock_ui.c ../water_timezone.c ../water_region_ui.c ../../../main/water_places_parse.c platform_pc.c
+    INCLUDE_DIRECTORIES ../include ../../../main
     SCENES ../ui/main.json)
 
 if(MSVC)
@@ -31,4 +31,7 @@ endif()
 
 if(UNIX)
     target_link_libraries(water_backend PRIVATE m)
+endif()
+if(WIN32)
+    target_link_libraries(water_backend PRIVATE winhttp)
 endif()

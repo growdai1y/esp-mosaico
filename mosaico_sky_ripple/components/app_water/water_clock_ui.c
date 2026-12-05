@@ -64,7 +64,7 @@ bool water_clock_ui_slider_pointer(water_clock_ui_t *view, int x, int y,
     if (!view->dragging) {
         if (!pressed || !new_press ||
                 !inside(x, SLIDER_LEFT - 12, SLIDER_RIGHT - SLIDER_LEFT + 25) ||
-                !inside(y, SLIDER_Y - 19, 39)) {
+                !inside(y, SLIDER_Y - 28, 49)) {
             return false;
         }
         view->dragging = true;
@@ -190,18 +190,18 @@ void water_clock_ui_draw_loading(const esp_gsp_canvas_surface_t *surface, unsign
 
 static void draw_slider(const esp_gsp_canvas_surface_t *surface, int offset)
 {
-    if (surface->y > SLIDER_Y + 9 || surface->y + surface->height <= SLIDER_Y - 9) {
+    if (surface->y > SLIDER_Y + 13 || surface->y + surface->height <= SLIDER_Y - 13) {
         return;
     }
     const int thumb = SLIDER_X + offset * SLIDER_TRAVEL / PREVIEW_LIMIT;
     const int start = thumb < SLIDER_X ? thumb : SLIDER_X;
     const int end = thumb > SLIDER_X ? thumb : SLIDER_X;
-    fill(surface, SLIDER_LEFT - 2, SLIDER_Y - 3, SLIDER_RIGHT - SLIDER_LEFT + 5, 7, 0x08a5);
-    fill(surface, SLIDER_LEFT, SLIDER_Y - 1, SLIDER_RIGHT - SLIDER_LEFT + 1, 3, 0x53b0);
-    fill(surface, SLIDER_X - 1, SLIDER_Y - 6, 3, 13, 0x85b7);
-    fill(surface, start, SLIDER_Y - 1, end - start, 3, 0x85b7);
-    fill(surface, thumb - 6, SLIDER_Y - 7, 13, 15, 0x18e8);
-    fill(surface, thumb - 4, SLIDER_Y - 6, 9, 13, 0xc6de);
+    fill(surface, SLIDER_LEFT - 2, SLIDER_Y - 5, SLIDER_RIGHT - SLIDER_LEFT + 5, 11, 0x08a5);
+    fill(surface, SLIDER_LEFT, SLIDER_Y - 3, SLIDER_RIGHT - SLIDER_LEFT + 1, 7, 0x53b0);
+    fill(surface, SLIDER_X - 1, SLIDER_Y - 10, 3, 21, 0x85b7);
+    fill(surface, start, SLIDER_Y - 3, end - start, 7, 0x85b7);
+    fill(surface, thumb - 11, SLIDER_Y - 12, 23, 25, 0x18e8);
+    fill(surface, thumb - 8, SLIDER_Y - 9, 17, 19, 0xc6de);
 }
 
 void water_clock_ui_draw(const water_clock_ui_t *view,

@@ -1,0 +1,16 @@
+{
+  "retrieved_utc": "2026-12-05",
+  "license": "CC BY 4.0",
+  "attribution": "GeoNames, https://www.geonames.org/",
+  "sources": [
+    {
+      "url": "https://download.geonames.org/export/dump/cities15000.zip",
+      "sha256": "dc0b8f107c077d7e87342071f951915737ca17fe904643994af4e68bc32268fc"
+    },
+    {
+      "url": "https://download.geonames.org/export/dump/countryInfo.txt",
+      "sha256": "79f8f59ea01cbb40438bf1856dd6c2ff201f03f8fc72d0530b2646aaf603ef04"
+    }
+  ],
+  "snapshot_sha256": "e893a1bcb2e6ca94cd08bf1644f1cf8f63a290d6ce39a4ee5f9a23114a75d944"
+}

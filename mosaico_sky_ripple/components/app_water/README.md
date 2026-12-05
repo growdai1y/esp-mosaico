@@ -14,7 +14,7 @@ The device shows a loading screen until SNTP syncs, Wi-Fi cannot start, or the
 12-second startup timeout elapses. Without sync the clock advances from
 12:00 KST on 2027-01-01 using monotonic time. It adjusts to the synchronized
 clock once SNTP succeeds. The Sun and Moon use Schlyter's low-precision orbits and local horizontal
-coordinates from Seoul. The lunar limb uses the Sun's apparent direction and
+coordinates from the selected global city. The lunar limb uses the Sun's apparent direction and
 the Moon's illuminated fraction. The BSP IMU supplies in-plane gravity. The water settles perpendicular to the gravity projection
 and responds with damped waves. Changes in the direction measured by the
 filtered gravity estimate provide the angular rate and acceleration. Below a
@@ -27,7 +27,13 @@ front of the sky. The Sun and Moon follow full projected orbits, including the
 return arcs below the horizon. The opaque water covers whichever parts of
 their disks lie on the submerged side of the moving surface. Daylight and reflections continue to follow the local horizon. The host preview shares the touch and drag behavior.
 
-A tap on the weather and region header opens the location page. Holding it for
+A tap on the weather and city header opens a map-free global search page. English
+and Korean touch keyboards compose the query; results display English city,
+administrative area, country and IANA timezone. Search runs asynchronously and
+ignores replies to older queries. The applied city remains until a result is
+selected. Local time and the UTC offset use bundled IANA rules, including DST;
+astronomy retains a fixed absolute reference independent of the selected zone.
+Holding the header for
 650 ms opens weather settings. The editor starts from the displayed weather and
 can set the weather code, temperature, wind speed and direction. Apply previews
 the draft until the app restarts or live weather is restored. Live weather
@@ -60,5 +66,5 @@ With names hidden, tap a figure to show its name for 1.6 seconds before it
 fades out over one second. Tap the same figure again while its name is
 visible to open its details. Labels are drawn directly over the sky.
 When names are visible, tap a constellation's label, star, or line to see an
-enlarged figure and a short Korean description from the built-in catalogue.
+enlarged figure and a short English description from the built-in catalogue.
 Tap the information screen to close it.

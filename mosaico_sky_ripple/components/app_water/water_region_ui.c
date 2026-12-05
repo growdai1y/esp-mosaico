@@ -8,19 +8,20 @@
 
 enum {
     WIDTH = 480, HEIGHT = 480,
-    MAP_X = 16, MAP_Y = 111, MAP_W = 448, MAP_H = 263,
-    MAP_CX = 240, MAP_CY = 242,
+
+
     COLOR_BG = 0x098c, COLOR_PANEL = 0x1190, COLOR_LINE = 0x33b8,
     COLOR_TEXT = 0xf75e, COLOR_MUTED = 0xaebc, COLOR_ACCENT = 0x4edd,
-    COLOR_WATER = 0x11b0, COLOR_LAND = 0x2317, COLOR_PIN = 0xff11,
+
 };
 
 typedef struct { uint16_t code, rows[16]; } region_glyph_t;
 #include "water_region_font.inc"
+#include "water_latin_font.inc"
 
 typedef esp_gsp_canvas_surface_t surface_t;
 
-static const int scale[] = {42, 78, 150, 285, 510};
+
 static const char *const key_rows[] = {"qwertyuiop", "asdfghjkl", "zxcvbnm"};
 static const uint16_t initial_jamo[] = {
     0x3131,0x3132,0x3134,0x3137,0x3138,0x3139,0x3141,0x3142,0x3143,0x3145,
@@ -110,6 +111,7 @@ int water_ui_text_width(const char *text)
 
 static const uint16_t *glyph_rows(unsigned code)
 {
+    if (code >= 0xa0 && code < 0x250) return latin_glyphs[code - 0xa0];
     if (code >= HANGUL_FIRST && code <= HANGUL_LAST) {
         return hangul_glyphs[code - HANGUL_FIRST];
     }
@@ -166,6 +168,49 @@ static void button(const surface_t *s, int x, int y, int w, int h,
 {
     water_ui_fill(s, x, y, w, h, background);
     centered(s, x, y + (h - 16) / 2, w, label, foreground);
+}
+
+/* Scale existing multilingual masks to 24px without new font assets. */
+static void sized_text(const surface_t *s, int x, int y, const char *value, int width, uint16_t color, int height)
+{
+    const int right = x + width;
+    if (y + height <= s->y || y >= s->y + s->height) return;
+    while (*value) {
+        const unsigned code = next_char(&value);
+        const int step = (advance(code) * height + 15) / 16;
+        if (x + step > right) break;
+        const uint16_t *rows = glyph_rows(code);
+        if (rows) for (int row = 0; row < 16; ++row) {
+            unsigned bits = rows[row];
+            for (int col = 0; bits; ++col, bits >>= 1) if (bits & 1) {
+                const int left = col * height / 16, top = row * height / 16;
+                water_ui_fill(s, x + left, y + top, (col + 1) * height / 16 - left,
+                              (row + 1) * height / 16 - top, color);
+            }
+        }
+        x += step;
+    }
+}
+
+static void large_text(const surface_t *s, int x, int y, const char *value, int width, uint16_t color)
+{
+    sized_text(s, x, y, value, width, color, 24);
+}
+
+static int large_width(const char *value)
+{
+    int width = 0;
+    while (*value) width += (advance(next_char(&value)) * 3 + 1) / 2;
+    return width;
+}
+
+static void large_button(const water_region_ui_t *view, const surface_t *s,
+                         int x, int y, int w, int h, const char *label, uint16_t bg, uint16_t fg)
+{
+    if (view && view->pressing && in(view->pressed_x, view->pressed_y, x, y, w, h)) bg = COLOR_LINE;
+    water_ui_fill(s, x, y, w, h, bg);
+    const int offset = max_int(8, (w - large_width(label)) / 2);
+    large_text(s, x + offset, y + (h - 24) / 2, label, w - offset - 4, fg);
 }
 
 static int key_index(const char *keys, char key)
@@ -245,316 +290,192 @@ static void compose(const char *keys, char *out)
     *out = 0;
 }
 
-static void update_results(water_region_ui_t *view)
+void water_region_ui_query(const water_region_ui_t *view, char out[WATER_CITY_QUERY_BYTES])
 {
-    char query[sizeof(view->keys) * 3];
-    compose(view->keys, query);
-    for (unsigned i = 0; i < 3; ++i) {
-        view->results[i] = NULL;
+    char composed[sizeof(view->keys) * 3];
+    compose(view->keys, composed);
+    size_t prefix = strlen(view->text);
+    if (prefix >= WATER_CITY_QUERY_BYTES) prefix = WATER_CITY_QUERY_BYTES - 1;
+    memcpy(out, view->text, prefix);
+    size_t tail = strlen(composed);
+    const size_t room = WATER_CITY_QUERY_BYTES - 1 - prefix;
+    if (tail > room) {
+        tail = room;
+        while (tail && ((unsigned char)composed[tail] & 0xc0) == 0x80) --tail;
     }
-    view->more_results = false;
-    if (!query[0]) {
-        return;
+    memcpy(out + prefix, composed, tail);
+    out[prefix + tail] = 0;
+}
+
+static void commit_composition(water_region_ui_t *view)
+{
+    char query[WATER_CITY_QUERY_BYTES];
+    water_region_ui_query(view, query);
+    memcpy(view->text, query, strlen(query) + 1);
+    view->keys[0] = 0;
+}
+
+static void changed_query(water_region_ui_t *view)
+{
+    ++view->request;
+    view->response = (water_city_search_t){.request = view->request};
+    view->submit = false;
+    view->page = 0;
+    view->dirty = true;
+}
+
+static void backspace_composition(water_region_ui_t *view)
+{
+    const size_t used = strlen(view->keys);
+    char before[sizeof(view->keys) * 3];
+    compose(view->keys, before);
+    size_t prefix = strlen(before);
+    if (prefix) {
+        --prefix;
+        while (prefix && ((unsigned char)before[prefix] & 0xc0) == 0x80) --prefix;
     }
-    unsigned matched = 0, count = 0;
-    for (unsigned i = 0; i < water_regions_count; ++i) {
-        if (strstr(water_regions[i].name, query) && matched++ >= view->page * 3) {
-            if (count == 3) {
-                view->more_results = true;
+    /* Preserve completed syllables when deleting from the last one: deleting
+     * the vowel in Seoul-si must leave Seoul + consonant, not merge its final. */
+    for (size_t split = 1; prefix && split < used; ++split) {
+        char keys[sizeof(view->keys)], text[sizeof(before)];
+        memcpy(keys, view->keys, split);
+        keys[split] = 0;
+        compose(keys, text);
+        if (strlen(text) == prefix && !memcmp(text, before, prefix)) {
+            const size_t committed = strlen(view->text);
+            if (committed + prefix < sizeof(view->text)) {
+                memcpy(view->text + committed, before, prefix);
+                view->text[committed + prefix] = 0;
+                memmove(view->keys, view->keys + split, used - split);
+                view->keys[used - split - 1] = 0;
                 return;
             }
-            view->results[count++] = &water_regions[i];
         }
     }
+    view->keys[used - 1] = 0;
 }
 
-static int map_x(const water_region_ui_t *view, int lon)
+void water_region_ui_open(water_region_ui_t *view, const water_city_t *current)
 {
-    return MAP_CX + (lon - view->center.lon) * scale[view->zoom] * 4 / (5 * WATER_LOCATION_SCALE);
+    /* Keep request IDs increasing across close/reopen, so late replies cannot
+     * replace a new search with a previous visit's results. */
+    const unsigned next = view->request + 1;
+    *view = (water_region_ui_t){.current = *current, .open = true, .dirty = true, .request = next};
 }
 
-static int map_y(const water_region_ui_t *view, int lat)
+void water_region_ui_poll(water_region_ui_t *view, const app_water_weather_options_t *options)
 {
-    return MAP_CY - (lat - view->center.lat) * scale[view->zoom] / WATER_LOCATION_SCALE;
-}
-
-static water_location_t from_screen(const water_region_ui_t *view, int x, int y)
-{
-    return (water_location_t){
-        view->center.lat - (y - MAP_CY) * WATER_LOCATION_SCALE / scale[view->zoom],
-        view->center.lon + (x - MAP_CX) * (5 * WATER_LOCATION_SCALE) / (4 * scale[view->zoom]),
-    };
-}
-
-static int line_code(const surface_t *s, int x, int y)
-{
-    return (x < s->x ? 1 : x >= s->x + s->width ? 2 : 0) |
-           (y < s->y ? 4 : y >= s->y + s->height ? 8 : 0);
-}
-
-static void line(const surface_t *s, int x1, int y1, int x2, int y2, uint16_t color)
-{
-    for (;;) {
-        const int a = line_code(s, x1, y1), b = line_code(s, x2, y2);
-        if (a & b) {
-            return;
-        }
-        if (!(a | b)) {
-            break;
-        }
-        const int code = a ? a : b;
-        int x, y;
-        if (code & 12) {
-            y = code & 4 ? s->y : s->y + s->height - 1;
-            x = x1 + (x2 - x1) * (y - y1) / (y2 - y1);
-        } else {
-            x = code & 1 ? s->x : s->x + s->width - 1;
-            y = y1 + (y2 - y1) * (x - x1) / (x2 - x1);
-        }
-        if (a) {
-            x1 = x; y1 = y;
-        } else {
-            x2 = x; y2 = y;
+    if (!view->open) return;
+    if (view->submit) {
+        char query[WATER_CITY_QUERY_BYTES];
+        water_region_ui_query(view, query);
+        view->submit = false;
+        if (options->search) options->search(query, view->request);
+        else {
+            view->response.state = WATER_SEARCH_OFFLINE;
+            view->dirty = true;
         }
     }
-    const int dx = abs(x2 - x1), dy = -abs(y2 - y1);
-    const int sx = x1 < x2 ? 1 : -1, sy = y1 < y2 ? 1 : -1;
-    int err = dx + dy;
-    for (;;) {
-        uint16_t *row = (uint16_t *)((uint8_t *)s->pixels + (y1 - s->y) * s->stride_bytes);
-        row[x1 - s->x] = color;
-        if (x1 == x2 && y1 == y2) {
-            return;
-        }
-        const int doubled = err * 2;
-        if (doubled >= dy) { err += dy; x1 += sx; }
-        if (doubled <= dx) { err += dx; y1 += sy; }
-    }
-}
-
-static void draw_ring(const water_region_ui_t *view, const surface_t *s, const water_region_ring_t *ring)
-{
-    const int left = map_x(view, 1240000 + 10 * ring->west);
-    const int right = map_x(view, 1240000 + 10 * ring->east);
-    const int top = map_y(view, 320000 + 10 * ring->north);
-    const int bottom = map_y(view, 320000 + 10 * ring->south);
-    if (right < s->x || left >= s->x + s->width || bottom < s->y || top >= s->y + s->height) {
-        return;
-    }
-    const water_region_point_t *points = water_region_points + ring->start;
-    for (int y = max_int(top, s->y); y < min_int(bottom, s->y + s->height); ++y) {
-        int hits[96];
-        unsigned count = 0;
-        int y1 = map_y(view, 320000 + points[ring->count - 1].lat * 10);
-        for (unsigned i = 0, j = ring->count - 1; i < ring->count; j = i++) {
-            const int y2 = map_y(view, 320000 + points[i].lat * 10);
-            if ((y1 > y) != (y2 > y) && count < sizeof(hits) / sizeof(hits[0])) {
-                const int x1 = map_x(view, 1240000 + points[j].lon * 10);
-                const int x2 = map_x(view, 1240000 + points[i].lon * 10);
-                const int at = x1 + (x2 - x1) * (y - y1) / (y2 - y1);
-                unsigned k = count++;
-                while (k && hits[k-1] > at) {
-                    hits[k] = hits[k-1];
-                    --k;
-                }
-                hits[k] = at;
+    if (options->search_read && (view->response.state == WATER_SEARCH_BUSY ||
+                                 view->response.state == WATER_SEARCH_OFFLINE)) {
+        water_city_search_t result;
+        options->search_read(&result);
+        if (result.request == view->request && result.state != WATER_SEARCH_BUSY &&
+                result.state != WATER_SEARCH_IDLE) {
+            if (result.count > WATER_CITY_RESULTS) result.count = WATER_CITY_RESULTS;
+            if (memcmp(&view->response, &result, sizeof(result))) {
+                view->response = result;
+                view->dirty = true;
             }
-            y1 = y2;
-        }
-        for (unsigned i = 1; i < count; i += 2) {
-            water_ui_fill(s, hits[i-1], y, hits[i] - hits[i-1], 1, COLOR_LAND);
         }
     }
 }
 
-static void outline(const water_region_ui_t *view, const surface_t *s, const water_region_ring_t *ring)
+bool water_region_ui_pointer(water_region_ui_t *view, int x, int y, bool pressed,
+                             bool new_press, water_city_t *applied)
 {
-    const int left = map_x(view, 1240000 + 10 * ring->west);
-    const int right = map_x(view, 1240000 + 10 * ring->east);
-    const int top = map_y(view, 320000 + 10 * ring->north);
-    const int bottom = map_y(view, 320000 + 10 * ring->south);
-    if (right < s->x || left >= s->x + s->width || bottom < s->y || top >= s->y + s->height) {
-        return;
+    if (view->pressing != pressed) view->dirty = true;
+    view->pressing = pressed;
+    if (pressed) { view->pressed_x = x; view->pressed_y = y; }
+    if (!pressed || !new_press) return false;
+    view->dirty = true;
+    if (in(x, y, 24, 14, 64, 56)) {
+        if (view->results) {
+            view->results = false;
+            changed_query(view); /* Late replies must not replace the next edit. */
+        } else view->open = false;
+        return false;
     }
-    const water_region_point_t *points = water_region_points + ring->start;
-    int last_x = map_x(view, 1240000 + points[ring->count - 1].lon * 10);
-    int last_y = map_y(view, 320000 + points[ring->count - 1].lat * 10);
-    for (unsigned i = 0; i < ring->count; ++i) {
-        const int x = map_x(view, 1240000 + points[i].lon * 10);
-        const int y = map_y(view, 320000 + points[i].lat * 10);
-        line(s, last_x, last_y, x, y, COLOR_LINE);
-        last_x = x;
-        last_y = y;
-    }
-}
-
-static void draw_map(const water_region_ui_t *view, const surface_t *s)
-{
-    surface_t map;
-    if (!crop(s, &map, MAP_X, MAP_Y, MAP_W, MAP_H)) {
-        return;
-    }
-    water_ui_fill(&map, MAP_X, MAP_Y, MAP_W, MAP_H, COLOR_WATER);
-    for (unsigned i = 0; i < water_region_rings_count; ++i) {
-        draw_ring(view, &map, &water_region_rings[i]);
-    }
-    for (unsigned i = 0; i < water_region_rings_count; ++i) {
-        outline(view, &map, &water_region_rings[i]);
-    }
-    const int x = map_x(view, view->pin.lon), y = map_y(view, view->pin.lat);
-    for (int i = 0; i < 16; ++i) {
-        const int half = min_int(i + 1, (15 - i) * 2);
-        water_ui_fill(&map, x - half, y - 15 + i, 2 * half + 1, 1, COLOR_PIN);
-    }
-    button(&map, 416, 123, 36, 34, "+", COLOR_BG, COLOR_TEXT);
-    button(&map, 416, 160, 36, 34, "-", COLOR_BG, COLOR_TEXT);
-}
-
-static char shifted(char key, bool use_shift)
-{
-    return use_shift && strchr("qwertop", key) ? (char)(key - 'a' + 'A') : key;
-}
-
-static void draw_keyboard(const water_region_ui_t *view, const surface_t *s)
-{
-    for (unsigned i = 0; i < 3; ++i) {
-        if (view->results[i]) {
-            button(s, 16, 110 + 39 * i, 448, 35, view->results[i]->name, COLOR_PANEL, COLOR_TEXT);
+    if (view->results) {
+        if (view->response.state == WATER_SEARCH_READY && in(x, y, 16, 150, 448, 224)) {
+            const unsigned row = (unsigned)(y - 150) / 116;
+            const unsigned index = view->page * 2 + row;
+            if (row < 2 && (y - 150) % 116 < 104 && index < view->response.count) {
+                *applied = view->response.cities[index];
+                view->open = false;
+                return true;
+            }
         }
+        if (in(x, y, 24, 394, 136, 60) && view->page) --view->page;
+        if (in(x, y, 320, 394, 136, 60) && (view->page + 1) * 2 < view->response.count) ++view->page;
+        return false;
     }
-    if (view->keys[0] && !view->results[0]) {
-        centered(s, 16, 147, 448, "검색 결과 없음", COLOR_MUTED);
+    if (in(x, y, 24, 390, 62, 60)) {
+        commit_composition(view);
+        view->korean = !view->korean;
+        view->shifted = false;
+        return false;
     }
-    button(s, 16, 228, 86, 32, "이전", COLOR_PANEL, view->page ? COLOR_TEXT : COLOR_MUTED);
-    button(s, 378, 228, 86, 32, "다음", COLOR_PANEL, view->more_results ? COLOR_TEXT : COLOR_MUTED);
-    for (unsigned row = 0; row < 3; ++row) {
-        const int offset = 16 + 22 * (10 - (int)strlen(key_rows[row]));
-        for (unsigned col = 0; key_rows[row][col]; ++col) {
-            char name[5] = {0};
-            char key[2] = {shifted(key_rows[row][col], view->shifted), 0};
-            compose(key, name);
-            button(s, offset + 45 * col, 271 + 46 * row, 41, 42, name, COLOR_PANEL, COLOR_TEXT);
+    if (in(x, y, 90, 390, 65, 60)) { view->shifted = !view->shifted; return false; }
+    if (in(x, y, 350, 390, 106, 60)) {
+        char query[WATER_CITY_QUERY_BYTES];
+        water_region_ui_query(view, query);
+        bool nonspace = false;
+        for (const char *p = query; *p; ++p) nonspace |= *p != ' ';
+        if (nonspace) {
+            ++view->request;
+            view->response = (water_city_search_t){.request = view->request, .state = WATER_SEARCH_BUSY};
+            view->submit = true;
+            view->results = true;
+            view->page = 0;
         }
+        return false;
     }
-    button(s, 16, 425, 91, 40, "쌍자음", view->shifted ? COLOR_LINE : COLOR_PANEL, COLOR_TEXT);
-    button(s, 111, 425, 116, 40, "공백", COLOR_PANEL, COLOR_TEXT);
-    button(s, 231, 425, 112, 40, "지우기", COLOR_PANEL, COLOR_TEXT);
-    button(s, 347, 425, 117, 40, "완료", COLOR_ACCENT, COLOR_BG);
-}
-
-void water_region_ui_open(water_region_ui_t *view, water_location_t current)
-{
-    *view = (water_region_ui_t){
-        .center = {358000, 1276500}, .pin = current, .region = water_region_at(current),
-        .open = true, .dirty = true,
-    };
-}
-
-static void keyboard_press(water_region_ui_t *view, int x, int y)
-{
-    if (in(x, y, 16, 110, 448, 117)) {
-        const unsigned index = (unsigned)(y - 110) / 39;
-        const water_region_t *region = view->results[index];
-        if (region) {
-            view->region = region;
-            view->pin = view->center = region->center;
-            view->keyboard = false;
-            view->zoom = 2;
+    if (in(x, y, 255, 390, 90, 60)) {
+        const size_t keys = strlen(view->keys);
+        if (keys) backspace_composition(view);
+        else {
+            size_t used = strlen(view->text);
+            if (used) {
+                --used;
+                while (used && ((unsigned char)view->text[used] & 0xc0) == 0x80) --used;
+                view->text[used] = 0;
+            }
         }
-        return;
+        changed_query(view);
+        return false;
     }
-    if (in(x, y, 16, 228, 86, 32) && view->page) {
-        --view->page;
-        update_results(view);
-        return;
-    }
-    if (in(x, y, 378, 228, 86, 32) && view->more_results) {
-        ++view->page;
-        update_results(view);
-        return;
-    }
-    const size_t used = strlen(view->keys);
-    char key = 0;
+    char key = in(x, y, 160, 390, 90, 60) ? ' ' : 0;
     for (unsigned row = 0; row < 3; ++row) {
         const int length = (int)strlen(key_rows[row]);
-        const int offset = 16 + 22 * (10 - (int)length);
-        if (in(x, y, offset, 271 + 46 * row, 45 * length, 42)) {
-            key = shifted(key_rows[row][(x - offset) / 45], view->shifted);
+        const int offset = 16 + 22 * (10 - length);
+        if (in(x, y, offset, 200 + 62 * row, 45 * length, 56)) {
+            key = key_rows[row][(x - offset) / 45];
+            if (view->shifted && (!view->korean || strchr("qwertop", key))) key -= 'a' - 'A';
             view->shifted = false;
             break;
         }
     }
-    if (in(x, y, 16, 425, 91, 40)) {
-        view->shifted = !view->shifted;
-    } else if (in(x, y, 111, 425, 116, 40)) {
-        key = ' ';
-    } else if (in(x, y, 231, 425, 112, 40) && used) {
-        view->keys[used - 1] = 0;
-    } else if (in(x, y, 347, 425, 117, 40)) {
-        view->keyboard = false;
-    }
-    if (key && used + 1 < sizeof(view->keys)) {
-        view->keys[used] = key;
-        view->keys[used + 1] = 0;
-    }
-    view->page = 0;
-    update_results(view);
-}
-
-bool water_region_ui_pointer(water_region_ui_t *view, int x, int y, bool pressed,
-                             bool new_press, water_location_t *applied)
-{
-    if (view->dragging) {
-        if (pressed) {
-            const int dx = x - view->start_x, dy = y - view->start_y;
-            if (x >= 0 && y >= 0 && (view->moved || abs(dx) + abs(dy) >= 6)) {
-                const water_location_t offset = from_screen(view, MAP_CX - dx, MAP_CY - dy);
-                view->center.lat = view->drag_origin.lat + offset.lat - view->center.lat;
-                view->center.lon = view->drag_origin.lon + offset.lon - view->center.lon;
-                water_location_clamp(&view->center);
-                view->moved = view->dirty = true;
-            }
-        } else {
-            if (!view->moved) {
-                view->pin = from_screen(view, view->start_x, view->start_y);
-                const bool domestic = view->pin.lat >= WATER_LAT_MIN && view->pin.lat <= WATER_LAT_MAX &&
-                    view->pin.lon >= WATER_LON_MIN && view->pin.lon <= WATER_LON_MAX;
-                view->region = domestic ? water_region_at(view->pin) : NULL;
-                view->dirty = true;
-            }
-            view->dragging = false;
-        }
-        return false;
-    }
-    if (!new_press) {
-        return false;
-    }
-    view->dirty = true;
-    if (in(x, y, 16, 14, 48, 38)) {
-        if (view->keyboard) {
-            view->keyboard = false;
-        } else {
-            view->open = false;
-        }
-    } else if (in(x, y, 16, 62, 448, 41)) {
-        view->keyboard = true;
-        update_results(view);
-    } else if (view->keyboard) {
-        keyboard_press(view, x, y);
-    } else if (in(x, y, 416, 123, 36, 34)) {
-        view->zoom = min_int((int)view->zoom + 1, (int)(sizeof(scale) / sizeof(scale[0])) - 1);
-    } else if (in(x, y, 416, 160, 36, 34)) {
-        view->zoom = max_int((int)view->zoom - 1, 0);
-    } else if (in(x, y, MAP_X, MAP_Y, MAP_W, MAP_H)) {
-        view->start_x = x;
-        view->start_y = y;
-        view->drag_origin = view->center;
-        view->dragging = true;
-        view->moved = false;
-    } else if (in(x, y, 342, 421, 122, 44) && view->region) {
-        *applied = view->pin;
-        view->open = false;
-        return true;
+    if (key) {
+        char query[WATER_CITY_QUERY_BYTES];
+        water_region_ui_query(view, query);
+        /* Reserve up to a full UTF-8 syllable when adding a Korean key. */
+        if (strlen(query) + 4 >= sizeof(view->text)) return false;
+        char *target = view->korean ? view->keys : view->text;
+        const size_t capacity = view->korean ? sizeof(view->keys) : sizeof(view->text);
+        const size_t used = strlen(target);
+        if (used + 1 < capacity) { target[used] = key; target[used + 1] = 0; }
+        changed_query(view);
     }
     return false;
 }
@@ -562,44 +483,74 @@ bool water_region_ui_pointer(water_region_ui_t *view, int x, int y, bool pressed
 void water_region_ui_draw(const water_region_ui_t *view, const surface_t *s)
 {
     water_ui_fill(s, 0, 0, WIDTH, HEIGHT, COLOR_BG);
-    button(s, 16, 14, 48, 38, "<", COLOR_PANEL, COLOR_TEXT);
-    water_ui_text(s, 80, 24, "지역 설정", 220, COLOR_TEXT);
-    water_ui_fill(s, 16, 62, 448, 41, COLOR_PANEL);
-    char query[sizeof(view->keys) * 3];
-    compose(view->keys, query);
-    water_ui_text(s, 28, 75, query[0] ? query : "지명 입력", 325, query[0] ? COLOR_TEXT : COLOR_MUTED);
-    water_ui_text(s, 412, 75, "검색", 41, COLOR_ACCENT);
-    if (view->keyboard) {
-        draw_keyboard(view, s);
+    large_button(view, s, 24, 14, 64, 56, "<", COLOR_PANEL, COLOR_TEXT);
+    large_text(s, 108, 30, view->results ? "Choose city" : "Search city", 340, COLOR_TEXT);
+    char query[WATER_CITY_QUERY_BYTES];
+    water_region_ui_query(view, query);
+    water_ui_fill(s, 16, 84, 448, 56, COLOR_PANEL);
+    large_text(s, 30, 100, query[0] ? query : "Enter a city name", 420,
+               query[0] ? COLOR_TEXT : COLOR_MUTED);
+    if (view->results) {
+        const char *status = "Searching...";
+        if (view->response.state == WATER_SEARCH_OFFLINE) status = "Connect Wi-Fi to search";
+        else if (view->response.state == WATER_SEARCH_ERROR) status = "Search failed. Go back.";
+        else if (view->response.state == WATER_SEARCH_READY && !view->response.count) status = "No cities found.";
+        if (view->response.state == WATER_SEARCH_READY && view->response.count) {
+            for (unsigned row = 0; row < 2; ++row) {
+                const unsigned index = view->page * 2 + row;
+                if (index >= view->response.count) break;
+                const water_city_t *city = &view->response.cities[index];
+                const int top = 150 + row * 116;
+                water_ui_fill(s, 16, top, 448, 104, COLOR_PANEL);
+                large_text(s, 30, top + 12, city->name, 416, COLOR_TEXT);
+                water_ui_text(s, 30, top + 47, city->admin, 416, COLOR_MUTED);
+                water_ui_text(s, 30, top + 74, city->country, 416, COLOR_TEXT);
+            }
+        } else large_text(s, 30, 208, status, 420, COLOR_TEXT);
+        large_button(view, s, 24, 394, 136, 60, "Prev", COLOR_PANEL,
+                     view->page ? COLOR_TEXT : COLOR_MUTED);
+        large_button(view, s, 320, 394, 136, 60, "Next", COLOR_PANEL,
+                     (view->page + 1) * 2 < view->response.count ? COLOR_TEXT : COLOR_MUTED);
+        char page[24];
+        snprintf(page, sizeof(page), "%u / %u", view->page + 1,
+                 view->response.count ? (view->response.count + 1) / 2 : 1);
+        centered(s, 164, 417, 152, page, COLOR_TEXT);
+        centered(s, 80, 458, 320, "GeoNames / Open-Meteo", COLOR_MUTED);
         return;
     }
-    draw_map(view, s);
-    water_ui_text(s, 17, 385, view->region ? view->region->name : "국내 육지 선택", 310, COLOR_TEXT);
-    if (view->region) {
-        char coord[48];
-        snprintf(coord, sizeof(coord), "%.3f N  %.3f E",
-                 (double)view->pin.lat / WATER_LOCATION_SCALE, (double)view->pin.lon / WATER_LOCATION_SCALE);
-        water_ui_text(s, 17, 413, coord, 304, COLOR_MUTED);
+    centered(s, 16, 161, 448, "Type in English or Korean", COLOR_MUTED);
+    for (unsigned row = 0; row < 3; ++row) {
+        const int offset = 16 + 22 * (10 - (int)strlen(key_rows[row]));
+        for (unsigned col = 0; key_rows[row][col]; ++col) {
+            char key = key_rows[row][col];
+            if (view->shifted && (!view->korean || strchr("qwertop", key))) key -= 'a' - 'A';
+            char input[2] = {key, 0}, label[5] = {0};
+            if (view->korean) compose(input, label); else memcpy(label, input, sizeof(input));
+            large_button(view, s, offset + 45 * col, 200 + 62 * row, 44, 56,
+                         label, COLOR_PANEL, COLOR_TEXT);
+        }
     }
-    water_ui_text(s, 17, 450, "SGIS / StatGarten    Open-Meteo", 300, COLOR_MUTED);
-    button(s, 342, 421, 122, 44, "적용", view->region ? COLOR_ACCENT : COLOR_PANEL,
-           view->region ? COLOR_BG : COLOR_MUTED);
+    large_button(view, s, 24, 390, 62, 60, view->korean ? "KO" : "EN", COLOR_LINE, COLOR_TEXT);
+    /* Shift is a short familiar arrow so all labels fit their touch targets. */
+    large_button(view, s, 90, 390, 65, 60, "^", view->shifted ? COLOR_LINE : COLOR_PANEL, COLOR_TEXT);
+    large_button(view, s, 160, 390, 90, 60, "Space", COLOR_PANEL, COLOR_TEXT);
+    large_button(view, s, 255, 390, 90, 60, "Del", COLOR_PANEL, COLOR_TEXT);
+    large_button(view, s, 350, 390, 106, 60, "Search", COLOR_ACCENT, COLOR_BG);
 }
-
 static const struct {
     uint8_t code;
     const char *label;
 } weather_choices[] = {
-    {0, "맑음"}, {1, "대체로 맑음"}, {2, "부분적으로 흐림"}, {3, "흐림"},
-    {45, "안개"}, {48, "착빙 안개"},
-    {51, "약한 이슬비"}, {53, "이슬비"}, {55, "강한 이슬비"},
-    {56, "약한 어는 이슬비"}, {57, "강한 어는 이슬비"},
-    {61, "약한 비"}, {63, "비"}, {65, "강한 비"},
-    {66, "약한 어는 비"}, {67, "강한 어는 비"},
-    {71, "약한 눈"}, {73, "눈"}, {75, "강한 눈"}, {77, "싸락눈"},
-    {80, "약한 소나기"}, {81, "소나기"}, {82, "강한 소나기"},
-    {85, "약한 소낙눈"}, {86, "강한 소낙눈"},
-    {95, "뇌우"}, {96, "뇌우와 약한 우박"}, {99, "뇌우와 강한 우박"},
+    {0, "Clear"}, {1, "Mostly clear"}, {2, "Partly cloudy"}, {3, "Overcast"},
+    {45, "Fog"}, {48, "Icy fog"},
+    {51, "Light drizzle"}, {53, "Drizzle"}, {55, "Heavy drizzle"},
+    {56, "Light freezing drizzle"}, {57, "Freezing drizzle"},
+    {61, "Light rain"}, {63, "Rain"}, {65, "Heavy rain"},
+    {66, "Light freezing rain"}, {67, "Freezing rain"},
+    {71, "Light snow"}, {73, "Snow"}, {75, "Heavy snow"}, {77, "Snow grains"},
+    {80, "Light showers"}, {81, "Showers"}, {82, "Heavy showers"},
+    {85, "Light snow showers"}, {86, "Snow showers"},
+    {95, "Thunderstorm"}, {96, "Thunderstorm, hail"}, {99, "Heavy thunderstorm"},
 };
 
 enum {
@@ -616,15 +567,15 @@ static const struct {
     const char *label;
     int minimum, maximum, slider_step, button_step;
 } weather_fields[WEATHER_FIELDS] = {
-    [WEATHER_CONDITION] = {"날씨 종류", 0, WEATHER_CHOICES - 1, 1, 1},
-    [WEATHER_TEMPERATURE] = {"기온", -400, 450, 5, 5},
-    [WEATHER_SPEED] = {"풍속", 0, 350, 5, 5},
-    [WEATHER_DIRECTION] = {"풍향", 0, 359, 5, 1},
+    [WEATHER_CONDITION] = {"Condition", 0, WEATHER_CHOICES - 1, 1, 1},
+    [WEATHER_TEMPERATURE] = {"Temperature", -400, 450, 5, 5},
+    [WEATHER_SPEED] = {"Wind speed", 0, 350, 5, 5},
+    [WEATHER_DIRECTION] = {"Wind direction", 0, 359, 5, 1},
 };
 
 static const char *wind_direction(unsigned degrees)
 {
-    static const char *const directions[] = {"북", "북동", "동", "남동", "남", "남서", "서", "북서"};
+    static const char *const directions[] = {"N", "NE", "E", "SE", "S", "SW", "W", "NW"};
     return directions[((degrees + 22u) / 45u) % 8u];
 }
 
@@ -698,15 +649,15 @@ water_weather_edit_t water_weather_ui_pointer(water_weather_ui_t *view, int x, i
         return WATER_WEATHER_EDIT_NONE;
     }
     if (!new_press) return WATER_WEATHER_EDIT_NONE;
-    if (in(x, y, 16, 14, 48, 38)) {
+    if (in(x, y, 24, 14, 56, 38)) {
         view->open = false;
         return WATER_WEATHER_EDIT_NONE;
     }
-    if (in(x, y, 16, WEATHER_APPLY_Y, 448, WEATHER_ACTION_H)) {
+    if (in(x, y, 32, WEATHER_APPLY_Y, 416, WEATHER_ACTION_H)) {
         view->open = false;
         return WATER_WEATHER_EDIT_APPLY;
     }
-    if (in(x, y, 16, WEATHER_LIVE_Y, 448, WEATHER_ACTION_H)) {
+    if (in(x, y, 32, WEATHER_LIVE_Y, 416, WEATHER_ACTION_H)) {
         view->open = false;
         return WATER_WEATHER_EDIT_LIVE;
     }
@@ -738,8 +689,8 @@ water_weather_edit_t water_weather_ui_pointer(water_weather_ui_t *view, int x, i
 void water_weather_ui_draw(const water_weather_ui_t *view, bool sample, const surface_t *s)
 {
     water_ui_fill(s, 0, 0, WIDTH, HEIGHT, COLOR_BG);
-    button(s, 16, 14, 48, 38, "<", COLOR_PANEL, COLOR_TEXT);
-    water_ui_text(s, 80, 24, "날씨 설정", 330, COLOR_TEXT);
+    large_button(NULL, s, 24, 14, 56, 38, "<", COLOR_PANEL, COLOR_TEXT);
+    large_text(s, 96, 21, "Weather settings", 360, COLOR_TEXT);
     for (int field = 0; field < WEATHER_FIELDS; ++field) {
         const int top = WEATHER_ROW_TOP + field * WEATHER_ROW_STEP;
         const int value = weather_field_value(&view->draft, field);
@@ -755,8 +706,8 @@ void water_weather_ui_draw(const water_weather_ui_t *view, bool sample, const su
         }
         water_ui_fill(s, WEATHER_TILE_LEFT, top, 448, WEATHER_ROW_HEIGHT, COLOR_PANEL);
         water_ui_text(s, 29, top + 7, weather_fields[field].label, 145, COLOR_MUTED);
-        const int value_width = water_ui_text_width(label);
-        water_ui_text(s, 452 - value_width, top + 7, label, value_width, COLOR_TEXT);
+        const int value_width = min_int(264, large_width(label));
+        large_text(s, 452 - value_width, top + 3, label, value_width, COLOR_TEXT);
         button(s, WEATHER_TILE_LEFT, top + 28, WEATHER_ARROW_WIDTH, 40,
                field == WEATHER_CONDITION ? "<" : "-", COLOR_LINE, COLOR_TEXT);
         button(s, WEATHER_TILE_RIGHT - WEATHER_ARROW_WIDTH, top + 28, WEATHER_ARROW_WIDTH, 40,
@@ -767,61 +718,59 @@ void water_weather_ui_draw(const water_weather_ui_t *view, bool sample, const su
         water_ui_fill(s, WEATHER_SLIDER_LEFT, top + 47, thumb - WEATHER_SLIDER_LEFT + 1, 3, COLOR_ACCENT);
         water_ui_fill(s, thumb - 4, top + 41, 9, 15, COLOR_TEXT);
     }
-    button(s, 16, WEATHER_APPLY_Y, 448, WEATHER_ACTION_H, "적용", COLOR_ACCENT, COLOR_BG);
-    button(s, 16, WEATHER_LIVE_Y, 448, WEATHER_ACTION_H,
-           sample ? "예시 날씨로 복귀" : "실시간 날씨로 복귀", COLOR_PANEL, COLOR_TEXT);
+    large_button(NULL, s, 32, WEATHER_APPLY_Y, 416, WEATHER_ACTION_H, "Apply", COLOR_ACCENT, COLOR_BG);
+    large_button(NULL, s, 32, WEATHER_LIVE_Y, 416, WEATHER_ACTION_H,
+           sample ? "Use sample weather" : "Use live weather", COLOR_PANEL, COLOR_TEXT);
 }
 
 static const char *weather_name(unsigned code)
 {
-    if (code == 0) return "맑음";
-    if (code < 3) return "구름";
-    if (code == 3) return "흐림";
-    if (code < 50) return "안개";
-    if (code < 60) return "이슬비";
-    if (code < 70) return "비";
-    if (code < 80 || (code >= 85 && code <= 86)) return "눈";
-    if (code < 90) return "소나기";
-    return "뇌우";
+    if (code == 0) return "Clear";
+    if (code < 3) return "Cloudy";
+    if (code == 3) return "Overcast";
+    if (code < 50) return "Fog";
+    if (code < 60) return "Drizzle";
+    if (code < 70) return "Rain";
+    if (code < 80 || (code >= 85 && code <= 86)) return "Snow";
+    if (code < 90) return "Showers";
+    return "Thunderstorm";
 }
 
-static void header_text(const surface_t *s, int anchor, int y, bool align_right, const char *label)
+/* A one-pixel shadow follows glyphs; no panel darkens the underlying sky. */
+static void home_label(const surface_t *s, int x, int y, const char *text, int width, int height)
 {
-    const int width = water_ui_text_width(label);
-    const int x = align_right ? anchor - width : anchor;
-    water_ui_text(s, x + 1, y + 1, label, width, 0x08a5);
-    water_ui_text(s, x, y, label, width, COLOR_TEXT);
+    sized_text(s, x + 1, y + 2, text, width, 0x0001, height);
+    sized_text(s, x, y, text, width, COLOR_TEXT, height);
 }
 
-void water_region_ui_draw_home(water_datetime_t date, const water_region_t *region,
+void water_region_ui_draw_home(water_datetime_t date, const water_city_t *city, int32_t utc_offset,
                                const water_weather_t *weather, bool manual, bool sample, const surface_t *s)
 {
-    enum { LEFT = 26, RIGHT = 455, FIRST_Y = 19, SECOND_Y = 39, THIRD_Y = 59 };
-    if (s->y >= THIRD_Y + 17 || s->y + s->height <= FIRST_Y) {
-        return;
+    (void)utc_offset;
+    if (s->y < 84) {
+        home_label(s, 26, 22, city ? city->name : "Select city", 224, 24);
+        char stamp[24];
+        static const int month_offsets[] = {0,3,2,5,0,3,5,1,4,6,2,4};
+        static const char *const weekdays[] = {"SUN","MON","TUE","WED","THU","FRI","SAT"};
+        const int year = date.year - (date.month < 3);
+        const int weekday = (year + year/4 - year/100 + year/400 +
+                             month_offsets[date.month - 1] + date.day) % 7;
+        snprintf(stamp, sizeof(stamp), "%02d-%02d-%02d(%s)", date.year % 100,
+                 date.month, date.day, weekdays[weekday]);
+        const int date_width = water_ui_text_width(stamp);
+        home_label(s, 454 - date_width, 18, stamp, date_width, 16);
+        snprintf(stamp, sizeof(stamp), "%02d:%02d", date.hour, date.minute);
+        home_label(s, 364, 44, stamp, 90, 32);
     }
-
-    header_text(s, RIGHT, FIRST_Y, true, region ? region->name : "지역 선택");
-    char line[64];
-    if (s->y < SECOND_Y + 17) {
-        snprintf(line, sizeof(line), "%04d-%02d-%02d", date.year, date.month, date.day);
-        header_text(s, LEFT, FIRST_Y, false, line);
-        const int hour = date.hour % 12;
-        snprintf(line, sizeof(line), "%02d:%02d %s", hour ? hour : 12, date.minute, date.hour < 12 ? "오전" : "오후");
-        header_text(s, LEFT, SECOND_Y, false, line);
-    }
-
-    if (weather && s->y + s->height > SECOND_Y) {
+    if (weather && s->y < 428 && s->y + s->height > 350) {
         const int temperature = weather->temperature_tenths;
-        const char *condition = manual ? weather_choices[weather_choice_index(weather->code)].label
-                                       : weather_name(weather->code);
-        snprintf(line, sizeof(line), "%s (%s%d.%d°C)%s", condition,
-                 temperature < 0 ? "-" : "", abs(temperature) / 10, abs(temperature) % 10,
-                 manual ? " 수동" : sample ? " 예시" : "");
-        header_text(s, RIGHT, SECOND_Y, true, line);
-
-        const char *wind = weather->wind_tenths ? wind_direction(weather->wind_degrees) : "고요";
-        snprintf(line, sizeof(line), "%u.%u m/s (%s)", weather->wind_tenths / 10u, weather->wind_tenths % 10u, wind);
-        header_text(s, RIGHT, THIRD_Y, true, line);
+        char line[96];
+        snprintf(line, sizeof(line), "%s (%s%d.%d\302\260C)", weather_name(weather->code), temperature < 0 ? "-" : "",
+                 abs(temperature) / 10, abs(temperature) % 10);
+        home_label(s, 26, 359, line, 428, 28);
+        snprintf(line, sizeof(line), "%u.%u m/s (%s)%s", weather->wind_tenths / 10u,
+                 weather->wind_tenths % 10u, wind_direction(weather->wind_degrees),
+                 manual ? " Manual" : sample ? " Sample" : "");
+        home_label(s, 26, 400, line, 428, 24);
     }
 }

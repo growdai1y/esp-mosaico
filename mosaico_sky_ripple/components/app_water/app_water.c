@@ -6,6 +6,7 @@
 #include "app_water.h"
 
 #include <stdlib.h>
+#include <string.h>
 #include <time.h>
 #ifdef ESP_PLATFORM
 #include "esp_heap_caps.h"
@@ -20,6 +21,7 @@
 #include "water_clock_ui.h"
 #include "water_region_ui.h"
 #include "water_state.h"
+#include "water_timezone.h"
 
 enum {
     /* Three 100 Hz FreeRTOS ticks avoid rounding 33 ms up to 40 ms. */
@@ -58,6 +60,7 @@ struct app_water {
     int64_t last_star_sample;
     water_clock_t clock;
     water_datetime_t clock_date;
+    int32_t utc_offset;
     water_clock_ui_t clock_view;
     water_region_ui_t region_view;
     water_weather_ui_t weather_view;
@@ -66,7 +69,7 @@ struct app_water {
     int weather_press_x, weather_press_y;
     app_water_weather_options_t region_options;
     water_location_t location;
-    const water_region_t *region;
+    water_city_t city;
     uint64_t next_weather_poll_ms;
     water_weather_t weather;
     bool has_weather;
@@ -168,7 +171,7 @@ static void update_clock(struct app_water *app, uint64_t now)
     if (seconds == previous_second) {
         return;
     }
-    const water_datetime_t date = water_clock_date(seconds);
+    const water_datetime_t date = water_clock_date_in_zone(seconds, app->city.timezone, &app->utc_offset);
     const water_datetime_t previous = app->clock_date;
     const bool minute_changed = date.minute != previous.minute || date.hour != previous.hour ||
                                 date.day != previous.day || date.month != previous.month ||
@@ -253,6 +256,7 @@ static void open_constellation_settings(struct app_water *app)
 
 static int constellation_at(const water_state_t *water, int x, int y)
 {
+    if (!water_stars_visible(water)) return -1;
     if (water->constellation_style.show_names) {
         water_constellation_label_t labels[WATER_CONSTELLATION_COUNT];
         water_constellation_labels(water->stars, labels);
@@ -290,7 +294,8 @@ static const water_weather_t *active_weather(const struct app_water *app)
 static bool in_weather_header(int x, int y)
 {
     return x >= WATER_REGION_BUTTON_LEFT && x < WATER_REGION_BUTTON_RIGHT &&
-           y >= WATER_REGION_BUTTON_TOP && y < WATER_REGION_BUTTON_BOTTOM;
+           ((y >= WATER_REGION_BUTTON_TOP && y < WATER_REGION_BUTTON_BOTTOM) ||
+            (y >= 350 && y < 422));
 }
 
 static void open_weather_settings(struct app_water *app)
@@ -309,6 +314,7 @@ static void draw_scene(struct app_water *app, const esp_gsp_canvas_surface_t *su
         water_draw(&app->water, surface->pixels, stride,
                    surface->x, surface->y, surface->width, surface->height);
     }
+    if (!water_stars_visible(&app->water)) return;
     if (app->water.constellation_style.show_names && surface->y < WATER_HORIZON_Y) {
         water_constellation_label_t labels[WATER_CONSTELLATION_COUNT];
         water_constellation_labels(app->water.stars, labels);
@@ -349,7 +355,7 @@ static void draw(const esp_gsp_canvas_surface_t *surface, void *ctx)
                          surface->x, surface->y, surface->width, surface->height);
     }
     water_clock_ui_draw(&app->clock_view, surface);
-    water_region_ui_draw_home(app->clock_date, app->region, active_weather(app),
+    water_region_ui_draw_home(app->clock_date, &app->city, app->utc_offset, active_weather(app),
                               app->has_manual_weather, app->region_options.sample, surface);
 }
 
@@ -365,6 +371,7 @@ static void frame(esp_gsp_handle_t ui, void *ctx)
     update_clock(app, now);
     update_weather(app, now);
     update_constellation_label(app, now);
+    water_region_ui_poll(&app->region_view, &app->region_options);
     if (app->weather_press == PRESS_PENDING && now - app->weather_pressed_ms >= HOLD_MS) {
         open_weather_settings(app);
     }
@@ -500,20 +507,22 @@ static void on_touch(esp_gsp_handle_t ui, int32_t x, int32_t y, bool pressed, vo
         return;
     }
     if (app->region_view.open) {
-        water_location_t selected;
+        water_city_t selected;
         if (water_region_ui_pointer(&app->region_view, x, y, pressed, new_press, &selected)) {
-            if (selected.lat != app->location.lat || selected.lon != app->location.lon) {
-                app->location = selected;
-                app->region = app->region_view.region;
+            if (selected.location.lat != app->location.lat || selected.location.lon != app->location.lon ||
+                    strcmp(selected.name, app->city.name) || strcmp(selected.timezone, app->city.timezone)) {
+                app->location = selected.location;
+                app->city = selected;
                 app->has_weather = false;
                 if (!app->has_manual_weather) water_state_set_weather(&app->water, NULL);
                 app->last_clock_second = INT64_MIN;
                 app->last_sky_slot = INT64_MIN;
                 app->last_star_sample = INT64_MIN;
                 app->next_weather_poll_ms = 0;
-                if (app->region_options.select) {
-                    app->region_options.select(selected);
+                if (!app->region_options.select_city && app->region_options.select) {
+                    app->region_options.select(selected.location);
                 }
+                if (app->region_options.select_city) app->region_options.select_city(&selected);
             }
         }
         if (!app->region_view.open) {
@@ -531,7 +540,8 @@ static void on_touch(esp_gsp_handle_t ui, int32_t x, int32_t y, bool pressed, vo
         } else {
             if (app->weather_press == PRESS_PENDING) {
                 if (now - app->weather_pressed_ms >= HOLD_MS) open_weather_settings(app);
-                else water_region_ui_open(&app->region_view, app->location);
+                else if (app->weather_press_y >= 350) open_weather_settings(app);
+                else water_region_ui_open(&app->region_view, &app->city);
             }
             app->weather_press = PRESS_IDLE;
         }
@@ -605,9 +615,13 @@ esp_gsp_err_t app_water_create(esp_gsp_handle_t ui, const app_water_clock_option
         app->region_options = *weather_options;
         app->location = weather_options->location;
     } else {
-        app->location = WATER_DEFAULT_LOCATION;
+        app->location = (water_location_t){375665, 1269780};
     }
-    app->region = water_region_at(app->location);
+    app->city = (water_city_t){.location = app->location, .name = "Seoul", .country = "South Korea", .timezone = "Asia/Seoul"};
+    if (weather_options && weather_options->city.name[0]) {
+        app->city = weather_options->city;
+        app->location = app->city.location;
+    }
     water_state_init(&app->water);
 #ifdef ESP_PLATFORM
     load_constellation_style(&app->water.constellation_style);
