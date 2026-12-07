@@ -1,0 +1,7 @@
+cmake_minimum_required(VERSION 3.20)
+project(coco_native LANGUAGES C)
+add_subdirectory("${ESP_GSP_COMPONENT_DIR}/tools/sim_bridge" sim_bridge)
+file(TO_CMAKE_PATH "$ENV{WINDIR}/Fonts/segoeui.ttf" COCO_FONT)
+configure_file(main.json "${CMAKE_CURRENT_BINARY_DIR}/main.json" @ONLY)
+gsp_add_backend(coco_native SOURCES coco.c SCENES "${CMAKE_CURRENT_BINARY_DIR}/main.json")
+target_link_libraries(coco_native PRIVATE winhttp winmm)

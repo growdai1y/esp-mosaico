@@ -1,0 +1,23 @@
+menu "Mosaico Coco"
+
+config COCO_WIFI_SSID
+    string "Wi-Fi SSID"
+    default ""
+
+config COCO_WIFI_PASSWORD
+    string "Wi-Fi password"
+    default ""
+
+config COCO_SERVER_URL
+    string "Voice gateway URL including /voice"
+    default "http://192.168.0.2:8787/voice"
+
+config COCO_DEVICE_TOKEN
+    string "Gateway device token"
+    default ""
+
+config COCO_SIM_CONSOLE
+    bool "Accept text requests on the native simulator UART console"
+    default n
+
+endmenu

@@ -2,6 +2,10 @@
 
 ESP-Mosaico 실험 프로젝트 모음입니다.
 
+## mosaico_coco
+
+[mosaico_coco](mosaico_coco/README.md)는 AI 버튼을 누르고 말하면 OpenAI Realtime API로 요청을 처리하고 Mosaico 스피커로 답하는 음성 에이전트입니다.
+
 ## helloworld
 
 [helloworld](helloworld/README.md)는 문장 세 개가 물 위에 떠서 서로 부딪히는 입자 유체 데모입니다. 프로젝트 README에서 동작 GIF를 볼 수 있습니다.

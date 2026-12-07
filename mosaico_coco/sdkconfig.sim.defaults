@@ -1,0 +1,4 @@
+CONFIG_COCO_WIFI_SSID="MocoSim"
+CONFIG_COCO_WIFI_PASSWORD="moco-sim-wifi"
+CONFIG_COCO_SERVER_URL="http://10.0.2.2:8787/voice"
+CONFIG_COCO_DEVICE_TOKEN="moco-sim-test-token"

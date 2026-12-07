@@ -1,0 +1,17 @@
+diff --git a/esp-soc/src/nat/std_transport.rs b/esp-soc/src/nat/std_transport.rs
+index df5a058..203eb82 100644
+--- a/esp-soc/src/nat/std_transport.rs
++++ b/esp-soc/src/nat/std_transport.rs
+@@ -158,6 +158,12 @@ impl StdTransport {
+ 
+ impl NatTransport for StdTransport {
+     fn tcp_connect(&mut self, dst: SocketAddrV4) -> Option<FlowId> {
++        // Coco's simulator-only gateway is bound exclusively to the host loopback.
++        let dst = if *dst.ip() == Ipv4Addr::new(10, 0, 2, 2) && dst.port() == 8789 {
++            SocketAddrV4::new(Ipv4Addr::LOCALHOST, dst.port())
++        } else {
++            dst
++        };
+         let pending = connect(SocketAddr::V4(dst))?;
+         let id = self.id();
+         self.tcp.insert(id, StdTcp::Connecting(pending));

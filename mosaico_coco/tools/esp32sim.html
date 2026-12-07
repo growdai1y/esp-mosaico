@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ESP-Mosaico · Coco 시뮬레이터</title>
+<style>
+  * { box-sizing: border-box }
+  [hidden] { display: none !important }
+  body { margin: 0; background: #101918; color: #edf5ed; font: 16px/1.55 system-ui, sans-serif }
+  main { max-width: 75rem; margin: 3rem auto; padding: 0 1.25rem }
+  h1 { font-size: clamp(2rem, 5vw, 3.5rem); margin: 0; letter-spacing: -.06em }
+  header p, .note { color: #a9bdb6 }
+  .panels { display: grid; grid-template-columns: minmax(16rem, 24rem) 1fr; gap: 1rem; margin-top: 1.5rem }
+  section { border: 1px solid #344d45; border-radius: 1rem; padding: 1.25rem; background: #162320 }
+  h2 { font-size: 1rem; margin: 0 0 .75rem }
+  #status { min-height: 3rem; color: #adf1c3; font-weight: 700 }
+  button { font: inherit; color: #e8f5ed; border: 1px solid #4c6b5f; background: #20352d; padding: .65rem .8rem; border-radius: .5rem; cursor: pointer }
+  button:disabled { opacity: .45; cursor: default }
+  #text-form { margin-bottom: 1rem }
+  #text-form label { display: block; margin-bottom: .35rem; font-weight: 700 }
+  textarea { width: 100%; margin-bottom: .5rem; padding: .65rem; border: 1px solid #4c6b5f; border-radius: .5rem; background: #0c1512; color: inherit; font: inherit; resize: vertical }
+  #reply { white-space: pre-wrap; overflow-wrap: anywhere }
+  #talk { width: 100%; color: #101918; background: #adf1c3; border: 0; font-weight: 750 }
+  .examples { display: flex; flex-wrap: wrap; gap: .4rem; margin: .8rem 0 }
+  audio { width: 100%; margin-top: .8rem }
+  pre { margin: 0; height: 26rem; padding: .75rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; background: #0c1512; color: #b9d3c6; border-radius: .5rem; font: .78rem/1.55 ui-monospace, monospace }
+  @media (max-width: 750px) { .panels { grid-template-columns: 1fr } }
+</style>
+<main>
+  <header>
+    <h1>ESP-Mosaico Coco</h1>
+    <p>esp32sim · ESP32-S31</p>
+  </header>
+  <div class="panels">
+    <section>
+      <h2>가상 보드</h2>
+      <p id="status" role="status">펌웨어 부팅 중…</p>
+      <form id="text-form">
+        <label for="prompt">텍스트 질문</label>
+        <textarea id="prompt" rows="3" maxlength="2000" placeholder="예: 경기도 화성시 오늘 날씨 알려줘" required></textarea>
+        <button id="send-text" type="submit" disabled>텍스트 보내기</button>
+      </form>
+      <button id="talk" disabled>AI 버튼 · 녹음 시작</button>
+      <p class="note">한 번 눌러 말하고, 다시 눌러 전송합니다. 최대 8초까지 녹음합니다.</p>
+      <div class="examples" id="examples" hidden>
+        <button data-example="0" disabled>예제 1 · 강아지 이름 알려주기</button>
+        <button data-example="1" disabled>예제 2 · 이름 다시 묻기</button>
+      </div>
+      <div id="response" hidden aria-live="polite">
+        <h2>Coco 응답</h2>
+        <p id="reply"></p>
+        <audio id="answer" controls></audio>
+      </div>
+      <p class="note">이 시뮬레이터에서는 PC 마이크 음성을 가상 보드가 녹음을 보내는 시점에 게이트웨이에 전달합니다.</p>
+    </section>
+    <section>
+      <h2>ESP32-S31 시리얼 로그</h2>
+      <pre id="serial"></pre>
+    </section>
+  </div>
+</main>
+<script type="module">
+  const talk = document.querySelector('#talk');
+  const status = document.querySelector('#status');
+  const consolePane = document.querySelector('#serial');
+  const audio = document.querySelector('#answer');
+  const responsePanel = document.querySelector('#response');
+  const reply = document.querySelector('#reply');
+  const form = document.querySelector('#text-form');
+  const prompt = document.querySelector('#prompt');
+  const sendText = document.querySelector('#send-text');
+  const examples = document.querySelector('#examples');
+  const exampleButtons = [...examples.querySelectorAll('button')];
+  let recorder;
+  let recordingTimer;
+  let busy = false;
+  let ready = false;
+  let version = 0;
+  let notice = '';
+
+  async function send(path, body) {
+    notice = '';
+    busy = true;
+    updateButtons();
+    try {
+      const response = await fetch(path, { method: 'POST', body });
+      if (!response.ok) throw new Error(response.status === 409 ? '보드가 아직 준비되지 않았습니다.' : '요청을 전송하지 못했습니다.');
+      ready = false;
+      return true;
+    } catch (error) {
+      notice = error.message;
+    } finally {
+      busy = false;
+      updateButtons();
+    }
+  }
+
+  function updateButtons() {
+    talk.disabled = busy || (!ready && !recorder);
+    talk.textContent = recorder ? '녹음 끝내고 보내기' : 'AI 버튼 · 녹음 시작';
+    sendText.disabled = busy || !ready || Boolean(recorder);
+    for (const button of exampleButtons) button.disabled = busy || !ready || Boolean(recorder);
+  }
+
+  form.onsubmit = async event => {
+    event.preventDefault();
+    const text = prompt.value.trim();
+    if (!text || !ready || busy || recorder) return;
+    if (await send('/text', text)) prompt.value = '';
+  };
+
+  async function toPcm(chunks) {
+    const context = new AudioContext();
+    try {
+      const decoded = await context.decodeAudioData(await new Blob(chunks).arrayBuffer());
+      const length = Math.min(192000, Math.floor(decoded.duration * 24000));
+      if (length < 6000) throw new Error('0.25초 이상 말해 주세요.');
+      const offline = new OfflineAudioContext(1, length, 24000);
+      const source = offline.createBufferSource();
+      source.buffer = decoded;
+      source.connect(offline.destination);
+      source.start();
+      const pcm = new DataView(new ArrayBuffer(length * 2));
+      const samples = (await offline.startRendering()).getChannelData(0);
+      for (let i = 0; i < length; i++) {
+        pcm.setInt16(i * 2, Math.round(Math.max(-1, Math.min(1, samples[i])) * 32767), true);
+      }
+      return pcm.buffer;
+    } finally {
+      await context.close();
+    }
+  }
+
+  talk.onclick = async () => {
+    if (recorder) {
+      recorder.stop();
+      return;
+    }
+    notice = '';
+    busy = true;
+    updateButtons();
+    let stream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const chunks = [];
+      recorder = new MediaRecorder(stream);
+      recorder.ondataavailable = event => chunks.push(event.data);
+      recorder.onstop = async () => {
+        clearTimeout(recordingTimer);
+        stream.getTracks().forEach(track => track.stop());
+        recorder = undefined;
+        busy = true;
+        updateButtons();
+        try {
+          await send('/voice', await toPcm(chunks));
+        } catch (error) {
+          notice = error.message;
+          busy = false;
+          updateButtons();
+        }
+      };
+      recorder.start();
+      recordingTimer = setTimeout(() => recorder?.stop(), 7900);
+    } catch {
+      stream?.getTracks().forEach(track => track.stop());
+      recorder = undefined;
+      notice = '마이크를 열 수 없습니다. 브라우저 권한을 확인하거나 예제를 사용하세요.';
+    } finally {
+      busy = false;
+      updateButtons();
+    }
+  };
+  for (const button of exampleButtons) button.onclick = () => send('/example/' + button.dataset.example);
+
+  async function poll() {
+    try {
+      const state = await (await fetch('/state', { cache: 'no-store' })).json();
+      ready = state.ready;
+      status.textContent = notice || (recorder ? 'PC 마이크 녹음 중' : state.status);
+      examples.hidden = !state.examples;
+      if (state.serial !== consolePane.textContent) {
+        consolePane.textContent = state.serial;
+        consolePane.scrollTop = consolePane.scrollHeight;
+      }
+      if (state.audioVersion && state.audioVersion !== version) {
+        version = state.audioVersion;
+        responsePanel.hidden = false;
+        reply.textContent = state.answerText || '음성 응답';
+        audio.src = '/audio?v=' + version;
+        audio.play().catch(() => {});
+      }
+      updateButtons();
+    } catch {
+      ready = false;
+      status.textContent = '시뮬레이터 연결 끊김';
+      updateButtons();
+    } finally {
+      setTimeout(poll, 350);
+    }
+  }
+  poll();
+</script>
+</html>

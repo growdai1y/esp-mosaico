@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mosaico Coco</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #eef2ed; color: #182820; font: 1rem/1.55 system-ui, sans-serif; }
+  main { max-width: 42rem; margin: clamp(1.5rem, 8vw, 5rem) auto; padding: 0 1.25rem; }
+  h1 { font-size: clamp(2rem, 8vw, 3.25rem); letter-spacing: -.065em; margin: 0 0 1.5rem; }
+  form, section { background: white; padding: 1.4rem; border: 1px solid #cbd6cd; border-radius: 1rem; }
+  label { display: block; margin-bottom: .35rem; font-weight: 650; }
+  input, textarea { display: block; width: 100%; margin-bottom: 1rem; padding: .7rem; border: 1px solid #aab9ae; border-radius: .5rem; font: inherit; color: inherit; }
+  textarea { min-height: 7rem; resize: vertical; }
+  button { background: #1e5940; color: white; border: 0; border-radius: .5rem; padding: .65rem 1.2rem; font: inherit; font-weight: 650; cursor: pointer; }
+  button:disabled { cursor: wait; opacity: .65; }
+  section { margin-top: 1rem; }
+  h2 { font-size: 1rem; margin: 0 0 .5rem; }
+  p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+</style>
+<main>
+  <h1>Mosaico Coco</h1>
+  <form>
+    <div id="device-auth" hidden>
+      <label for="token">기기 토큰</label>
+      <input id="token" type="password" autocomplete="off">
+    </div>
+    <label for="prompt">요청</label>
+    <textarea id="prompt" maxlength="2000" required></textarea>
+    <button type="submit">보내기</button>
+  </form>
+  <section hidden aria-live="polite">
+    <h2>응답</h2>
+    <p></p>
+  </section>
+</main>
+<script>
+  const form = document.querySelector('form');
+  const button = form.querySelector('button');
+  const reply = document.querySelector('section');
+  const message = reply.querySelector('p');
+  const local = ['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname);
+  const tokenInput = form.querySelector('#token');
+  form.querySelector('#device-auth').hidden = local;
+  tokenInput.required = !local;
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    const prompt = form.querySelector('#prompt').value.trim();
+    const token = tokenInput.value.trim();
+    if (!prompt || (!local && !token)) return;
+
+    reply.hidden = false;
+    button.disabled = true;
+    message.textContent = '응답을 기다리는 중…';
+    try {
+      const response = await fetch('/text', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'text/plain; charset=utf-8',
+          ...(!local && { Authorization: 'Bearer ' + token }),
+        },
+        body: prompt,
+      });
+      if (response.status === 401) message.textContent = '기기 토큰을 확인해 주세요.';
+      else if (!response.ok) message.textContent = '응답을 받지 못했습니다. (HTTP ' + response.status + ')';
+      else {
+        const lines = (await response.text()).split('\n');
+        message.replaceChildren();
+        for (const [index, line] of lines.entries()) {
+          if (index) message.append('\n');
+          if (/^https?:\/\/\S+$/.test(line)) {
+            const link = document.createElement('a');
+            link.href = line;
+            link.textContent = line;
+            link.target = '_blank';
+            link.rel = 'noopener noreferrer';
+            message.append(link);
+          } else message.append(line);
+        }
+      }
+    } catch {
+      message.textContent = '게이트웨이에 연결할 수 없습니다.';
+    } finally {
+      button.disabled = false;
+    }
+  });
+</script>
+</html>

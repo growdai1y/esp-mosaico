@@ -1,0 +1,16 @@
+{
+  "screen": "coco",
+  "w": 480,
+  "h": 480,
+  "screen_bg": "#111b19",
+  "font": "@COCO_FONT@",
+  "font_charset": " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~",
+  "objects": [
+    { "type": "button", "parent": -1, "name": "record", "callback": "record_click", "x": 118, "y": 58, "w": 244, "h": 54, "text": "Record / Send", "font_size": 20, "bg_color": "#24664c", "fg_color": "#ffffff", "radius": 12 },
+    { "type": "container", "parent": -1, "x": 39, "y": 130, "w": 318, "h": 48, "bg_color": "#233630", "radius": 8 },
+    { "type": "label", "parent": 1, "name": "prompt", "bind": "prompt", "bind_target": "text", "input": true, "x": 9, "y": 8, "w": 300, "h": 32, "text": "Type a question", "font_size": 16, "fg_color": "#e5f4eb" },
+    { "type": "button", "parent": -1, "name": "send", "callback": "send_click", "x": 365, "y": 130, "w": 76, "h": 48, "text": "Send", "font_size": 16, "bg_color": "#24664c", "fg_color": "#ffffff", "radius": 8 },
+    { "type": "label", "parent": -1, "name": "answer", "bind": "answer", "bind_target": "text", "x": 49, "y": 192, "w": 382, "h": 88, "text": "Ready", "font_size": 15, "fg_color": "#e5f4eb" },
+    { "type": "keyboard", "parent": -1, "name": "keys", "x": 36, "y": 280, "w": 408, "h": 145, "font_size": 12, "bg_color": "#111b19", "fg_color": "#ffffff", "key_color": "#233630", "function_color": "#304a42", "ok_color": "#24664c", "key_radius": 5 }
+  ]
+}
