@@ -1,0 +1,2 @@
+# Optional pixel-evidence and asset conversion tooling; server runtime deps are separate.
+Pillow==13.0.0

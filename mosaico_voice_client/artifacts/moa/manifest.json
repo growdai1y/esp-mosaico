@@ -1,0 +1,182 @@
+[
+  {
+    "id": "idle",
+    "label": "기본",
+    "file": "01_idle.gif",
+    "duration_ms": 2520
+  },
+  {
+    "id": "attention",
+    "label": "주목",
+    "file": "02_attention.gif",
+    "duration_ms": 2520
+  },
+  {
+    "id": "listening",
+    "label": "듣는 중",
+    "file": "03_listening.gif",
+    "duration_ms": 2520
+  },
+  {
+    "id": "thinking",
+    "label": "생각 중",
+    "file": "04_thinking.gif",
+    "duration_ms": 2520
+  },
+  {
+    "id": "speaking",
+    "label": "답변 중",
+    "file": "05_speaking.gif",
+    "duration_ms": 2520
+  },
+  {
+    "id": "complete",
+    "label": "완료",
+    "file": "06_complete.gif",
+    "duration_ms": 2520
+  },
+  {
+    "id": "happy",
+    "label": "기쁨",
+    "file": "07_happy.gif",
+    "duration_ms": 2520
+  },
+  {
+    "id": "satisfied",
+    "label": "만족",
+    "file": "08_satisfied.gif",
+    "duration_ms": 2520
+  },
+  {
+    "id": "encourage",
+    "label": "응원",
+    "file": "09_encourage.gif",
+    "duration_ms": 2520
+  },
+  {
+    "id": "excited",
+    "label": "신남",
+    "file": "10_excited.gif",
+    "duration_ms": 2520
+  },
+  {
+    "id": "impressed",
+    "label": "감탄",
+    "file": "11_impressed.gif",
+    "duration_ms": 2520
+  },
+  {
+    "id": "affection",
+    "label": "좋아함",
+    "file": "12_affection.gif",
+    "duration_ms": 2520
+  },
+  {
+    "id": "curious",
+    "label": "호기심",
+    "file": "13_curious.gif",
+    "duration_ms": 2520
+  },
+  {
+    "id": "pondering",
+    "label": "고민",
+    "file": "14_pondering.gif",
+    "duration_ms": 2520
+  },
+  {
+    "id": "focus",
+    "label": "집중",
+    "file": "15_focus.gif",
+    "duration_ms": 2520
+  },
+  {
+    "id": "discovery",
+    "label": "발견",
+    "file": "16_discovery.gif",
+    "duration_ms": 2520
+  },
+  {
+    "id": "idea",
+    "label": "아이디어",
+    "file": "17_idea.gif",
+    "duration_ms": 2520
+  },
+  {
+    "id": "planning",
+    "label": "계획 중",
+    "file": "18_planning.gif",
+    "duration_ms": 2520
+  },
+  {
+    "id": "question",
+    "label": "의문",
+    "file": "19_question.gif",
+    "duration_ms": 2520
+  },
+  {
+    "id": "confused",
+    "label": "당황",
+    "file": "20_confused.gif",
+    "duration_ms": 2520
+  },
+  {
+    "id": "worried",
+    "label": "걱정",
+    "file": "21_worried.gif",
+    "duration_ms": 2520
+  },
+  {
+    "id": "error",
+    "label": "오류",
+    "file": "22_error.gif",
+    "duration_ms": 2520
+  },
+  {
+    "id": "sad",
+    "label": "안타까움",
+    "file": "23_sad.gif",
+    "duration_ms": 2520
+  },
+  {
+    "id": "help",
+    "label": "도움 요청",
+    "file": "24_help.gif",
+    "duration_ms": 2520
+  },
+  {
+    "id": "sleepy",
+    "label": "졸림",
+    "file": "25_sleepy.gif",
+    "duration_ms": 2520
+  },
+  {
+    "id": "bored",
+    "label": "지루함",
+    "file": "26_bored.gif",
+    "duration_ms": 2520
+  },
+  {
+    "id": "confirm",
+    "label": "재확인",
+    "file": "27_confirm.gif",
+    "duration_ms": 2520
+  },
+  {
+    "id": "choice",
+    "label": "선택 대기",
+    "file": "28_choice.gif",
+    "duration_ms": 2520
+  },
+  {
+    "id": "thanks",
+    "label": "감사",
+    "file": "29_thanks.gif",
+    "duration_ms": 2520
+  },
+  {
+    "id": "goodbye",
+    "label": "작별",
+    "file": "30_goodbye.gif",
+    "duration_ms": 2520
+  }
+]
