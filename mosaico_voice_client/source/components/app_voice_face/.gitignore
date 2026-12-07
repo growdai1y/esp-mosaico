@@ -1,6 +1,0 @@
-tests/*.exe
-tests/*.gspb
-tests/bundle_gsp.*
-tests/scene0/
-tests/_build/
-tools/__pycache__/

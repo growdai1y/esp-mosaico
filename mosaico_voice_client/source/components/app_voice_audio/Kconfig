@@ -1,8 +1,0 @@
-menu "Voice platform"
-config APP_VOICE_SIMULATOR
-    bool "Explicit native simulator audio and Wi-Fi boundary"
-    default n
-    help
-        Bypass physical ES8311/I2C initialization and allow the simulator-only
-        open mosaico-voice network. Never enable in a hardware delivery bundle.
-endmenu

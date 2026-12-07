@@ -1,1 +1,0 @@
-idf_component_register(SRCS "app_voice_transport.c" "voice_discovery.c" "voice_preferences.c" "voice_text_rpc.c" "voice_socket.c" INCLUDE_DIRS "include" PRIV_REQUIRES app_config app_voice_audio esp_websocket_client esp_wifi esp_netif esp_event esp_driver_uart cjson esp_timer esp_hw_support mdns nvs_flash esp_iris tcp_transport lwip)

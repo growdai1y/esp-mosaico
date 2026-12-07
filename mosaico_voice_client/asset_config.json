@@ -1,6 +1,0 @@
-{
-  "character": "MOCHI",
-  "manifest": "artifacts/mochi/manifest.json",
-  "initial_expression": "idle",
-  "fallback_expression": "idle"
-}
