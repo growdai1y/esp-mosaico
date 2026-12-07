@@ -18,25 +18,25 @@ enum {
 /* IAU names and original short descriptions. The figures use the app's star catalogue.
  * https://www.iau.org/IAU/Astronomy-FAQs/Constellations.aspx */
 static const struct {
-    const char *name, *korean, *description[2];
+    const char *name, *title, *description[2];
 } constellations[WATER_CONSTELLATION_COUNT] = {
     [WATER_CONSTELLATION_ORION] = {
-        "ORION", "오리온자리", {"사냥꾼을 닮은 별자리", "가운데 세 별이 허리띠를 이루어요."},
+        "ORION", "Orion", {"The Hunter", "Three bright stars form his belt."},
     },
     [WATER_CONSTELLATION_TAURUS] = {
-        "TAURUS", "황소자리", {"뿔을 가진 황소를 닮은 별자리", "붉은 알데바란이 황소의 눈에 있어요."},
+        "TAURUS", "Taurus", {"The Bull", "Red Aldebaran marks the bull's eye."},
     },
     [WATER_CONSTELLATION_LEO] = {
-        "LEO", "사자자리", {"사자를 닮은 별자리", "굽은 별의 줄이 사자의 갈기를 그려요."},
+        "LEO", "Leo", {"The Lion", "A curved line of stars traces its mane."},
     },
     [WATER_CONSTELLATION_SCORPIUS] = {
-        "SCORPIUS", "전갈자리", {"꼬리가 굽은 전갈을 닮은 별자리", "붉은 안타레스가 몸통에서 빛나요."},
+        "SCORPIUS", "Scorpius", {"The Scorpion, with its curved tail", "Red Antares glows at its heart."},
     },
     [WATER_CONSTELLATION_CYGNUS] = {
-        "CYGNUS", "백조자리", {"날개를 펼친 백조를 닮은 별자리", "데네브에서 날개까지 십자 모양이에요."},
+        "CYGNUS", "Cygnus", {"The Swan, wings spread in flight", "Deneb marks the tail of the Northern Cross."},
     },
     [WATER_CONSTELLATION_PEGASUS] = {
-        "PEGASUS", "페가수스자리", {"날개 달린 말을 나타내는 별자리", "큰 사각형 모양이 눈에 띄어요."},
+        "PEGASUS", "Pegasus", {"The Winged Horse", "Look for the stars of the Great Square."},
     },
 };
 
@@ -215,17 +215,17 @@ static void box(const esp_gsp_canvas_surface_t *s, int x, int y, int width, int 
 
 static void draw_settings(const water_constellation_view_t *view, const esp_gsp_canvas_surface_t *s)
 {
-    static const char *const labels[] = {"별자리 이름", "별 색", "별 크기", "선 색", "선 굵기"};
+    static const char *const labels[] = {"Names", "Star color", "Star size", "Line color", "Line width"};
     const water_constellation_style_t style = view->draft;
-    centered(s, WATER_WIDTH / 2, 32, "별자리 표시 설정", TEXT);
+    centered(s, WATER_WIDTH / 2, 32, "Constellation settings", TEXT);
     for (unsigned row = 0; row < sizeof(row_y) / sizeof(row_y[0]); ++row) {
         water_ui_text(s, 24, row_y[row] + 11, labels[row], 137, TEXT);
     }
-    box(s, CONTROL_LEFT, row_y[0], 78, ROW_HEIGHT, style.show_names ? "표시" : "숨김", style.show_names);
+    box(s, CONTROL_LEFT, row_y[0], 78, ROW_HEIGHT, style.show_names ? "Show" : "Hide", style.show_names);
     for (unsigned i = 0; i < WATER_STAR_COLOR_COUNT; ++i) {
         const int x = CONTROL_LEFT + i * CONTROL_STEP;
-        box(s, x, row_y[1], CONTROL_STEP - 3, ROW_HEIGHT, i ? "" : "기본", style.star_color == i);
-        box(s, x, row_y[3], CONTROL_STEP - 3, ROW_HEIGHT, i ? "" : "기본", style.line_color == i);
+        box(s, x, row_y[1], CONTROL_STEP - 3, ROW_HEIGHT, i ? "" : "Def", style.star_color == i);
+        box(s, x, row_y[3], CONTROL_STEP - 3, ROW_HEIGHT, i ? "" : "Def", style.line_color == i);
         if (i) {
             water_ui_fill(s, x + 7, row_y[1] + 10, 19, 18, palette[i]);
             water_ui_fill(s, x + 7, row_y[3] + 10, 19, 18, palette[i]);
@@ -237,9 +237,9 @@ static void draw_settings(const water_constellation_view_t *view, const esp_gsp_
         box(s, x, row_y[2], CONTROL_STEP - 3, ROW_HEIGHT, digit, style.star_size == size);
         box(s, x, row_y[4], CONTROL_STEP - 3, ROW_HEIGHT, digit, style.line_width == size);
     }
-    box(s, 24, 404, 128, 54, "초기화", false);
-    box(s, 176, 404, 128, 54, "취소", false);
-    box(s, 328, 404, 128, 54, "적용", true);
+    box(s, 24, 404, 128, 54, "Reset", false);
+    box(s, 176, 404, 128, 54, "Cancel", false);
+    box(s, 328, 404, 128, 54, "Apply", true);
 }
 
 static void diagram_line(const esp_gsp_canvas_surface_t *s, water_star_t a, water_star_t b,
@@ -283,11 +283,11 @@ static void draw_info(const water_constellation_view_t *view, const esp_gsp_canv
             }
         }
     }
-    centered(s, WATER_WIDTH / 2, 326, constellations[id].korean, TEXT);
+    centered(s, WATER_WIDTH / 2, 326, constellations[id].title, TEXT);
     centered(s, WATER_WIDTH / 2, 352, constellations[id].name, ACCENT);
     centered(s, WATER_WIDTH / 2, 381, constellations[id].description[0], TEXT);
     centered(s, WATER_WIDTH / 2, 405, constellations[id].description[1], TEXT);
-    centered(s, WATER_WIDTH / 2, 448, "화면을 누르면 닫혀요", MUTED);
+    centered(s, WATER_WIDTH / 2, 448, "Tap anywhere to close", MUTED);
 }
 
 void water_constellation_draw(const water_constellation_view_t *view,

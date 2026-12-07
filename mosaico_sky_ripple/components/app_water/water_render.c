@@ -38,7 +38,7 @@ static const palette_t dawn_palette = {
 };
 
 enum {
-    LIGHT_RADIUS = WATER_BODY_RADIUS,
+    LIGHT_RADIUS = WATER_BODY_RADIUS * 3 / 2,
     HORIZON = WATER_HORIZON_Y,
     DAY_MOON_OPACITY = 7,
 };
@@ -259,10 +259,30 @@ static bool moon_lit(const water_sky_t *light, int x, int y)
     return lateral >= 0 || lateral * lateral <= axial_sq;
 }
 
+static void celestial_halo(const water_state_t *state, const clip_t *clip,
+                           water_body_t body, uint16_t color, const uint16_t *waterline)
+{
+    enum { OUTER = LIGHT_RADIUS + 10 };
+    for (int y = max(clip->y, body.y - OUTER); y <= body.y + OUTER && y < clip->bottom; ++y) {
+        uint16_t *row = clip->pixels + (size_t)(y - clip->y) * clip->stride;
+        for (int x = max(clip->x, body.x - OUTER); x <= body.x + OUTER && x < clip->right; ++x) {
+            const int dx = x - body.x, dy = y - body.y;
+            const int distance = dx * dx + dy * dy;
+            if (distance > OUTER * OUTER || distance <= LIGHT_RADIUS * LIGHT_RADIUS ||
+                    (waterline && y >= waterline[x])) continue;
+            const int opacity = 1 + (OUTER * OUTER - distance) * 4 /
+                                       (OUTER * OUTER - LIGHT_RADIUS * LIGHT_RADIUS);
+            row[x - clip->x] = mix_565(row[x - clip->x], color, opacity);
+        }
+    }
+    (void)state;
+}
+
 static void celestial_disk(const water_state_t *state, const clip_t *clip,
                            water_body_t body, uint16_t color, bool moon, int opacity,
                            const uint16_t *waterline)
 {
+    if (!moon) celestial_halo(state, clip, body, color, waterline);
     const int cx = body.x;
     const int cy = body.y;
     const int first = max(-LIGHT_RADIUS, clip->y - cy);
@@ -328,7 +348,7 @@ static void constellation_line(const water_state_t *state, const clip_t *clip,
             const int px = steep ? x + offset : x;
             const int py = steep ? y : y + offset;
             if (px >= clip->x && px < clip->right && py >= clip->y && py < clip->bottom &&
-                (!horizon || py < horizon[px])) {
+                py >= 84 && (!horizon || py < horizon[px])) {
                 span(clip, py, px, px + 1, mix_565(state->sky[py], tint, brightness));
             }
         }
@@ -349,31 +369,30 @@ static void constellation_line(const water_state_t *state, const clip_t *clip,
 
 static void draw_stars(const water_state_t *state, const clip_t *clip, int light, const uint16_t *horizon)
 {
-    if (clip->y >= HORIZON + state->constellation_style.star_size - 1) {
+    if (!water_stars_visible(state) || clip->y >= HORIZON + state->constellation_style.star_size) {
         return;
     }
-    const int darkness = max(0, WATER_LIGHT_TWILIGHT / 2 - light);
-    const int daylight = min(light, WATER_LIGHT_TWILIGHT);
+    const int darkness = min(WATER_LIGHT_TWILIGHT, max(0, WATER_LIGHT_TWILIGHT - light));
     const water_constellation_style_t style = state->constellation_style;
-    const uint16_t line_tint = water_constellation_color(style.line_color, mix_565(0x9ddb, 0xf7ff, daylight));
+    const uint16_t line_tint = water_constellation_color(style.line_color, 0x9ddb);
     const uint16_t star_tint = water_constellation_color(style.star_color, 0xe73f);
     const int clarity = WATER_LIGHT_TWILIGHT - state->weather.clouds * 5 - state->weather.fog * 5;
-    const int line_brightness = max(1, (5 + daylight / 4) * clarity / WATER_LIGHT_TWILIGHT);
-    const int edge_brightness = daylight * clarity / (8 * WATER_LIGHT_TWILIGHT);
-    for (unsigned i = 0; i < water_star_link_count; ++i) {
+    const int line_brightness = 4 * darkness * clarity / (WATER_LIGHT_TWILIGHT * WATER_LIGHT_TWILIGHT);
+    for (unsigned i = 0; line_brightness && i < water_star_link_count; ++i) {
         const water_star_link_t link = water_star_links[i];
         constellation_line(state, clip, state->stars[link.start], state->stars[link.end],
-                           line_tint, line_brightness, edge_brightness, style.line_width, horizon);
+                           line_tint, line_brightness, 0, style.line_width, horizon);
     }
     for (unsigned i = 0; i < WATER_STAR_COUNT; ++i) {
         const water_star_t star = state->stars[i];
         const int x = star.x;
         const int y = star.y;
-        if (!star.size || (horizon && y >= horizon[x])) continue;
-        const int brightness = max(4 + star.size + daylight / 8, darkness * (star.size + 1) / 3);
-        const int opacity = max(1, brightness * clarity / WATER_LIGHT_TWILIGHT);
-        const int radius = style.star_size - 1;
-        const bool wide = star.size == 3 || (star.size == 2 && daylight == WATER_LIGHT_TWILIGHT);
+        if (!star.size || y < 84 || (horizon && y >= horizon[x])) continue;
+        const int opacity = (4 + star.size * 5) * darkness * clarity /
+                            (WATER_LIGHT_TWILIGHT * WATER_LIGHT_TWILIGHT);
+        if (!opacity) continue;
+        const int radius = style.star_size - 1 + (star.size >= 2);
+        const bool wide = false;
         for (int py = max(clip->y, y - radius); py <= y + radius && py < clip->bottom; ++py) {
             const int reach = radius - abs(py - y);
             const uint16_t color = mix_565(state->sky[py], star_tint, opacity);
@@ -393,12 +412,13 @@ static void sky_details(const water_state_t *state, const clip_t *clip, const ui
         const int opacity = WATER_LIGHT_TWILIGHT -
             (WATER_LIGHT_TWILIGHT - DAY_MOON_OPACITY) * light.light / WATER_LIGHT_DAY;
         celestial_disk(state, clip, light.moon, 0xdedf, true,
-                       max(1, opacity * clarity / WATER_LIGHT_TWILIGHT), waterline);
+                       max(light.light < WATER_LIGHT_TWILIGHT ? 22 : 9,
+                           opacity * clarity / WATER_LIGHT_TWILIGHT), waterline);
     }
     /* The illustrated return arc carries the disk while daylight follows solar altitude. */
     const uint16_t low_sun = light.dawn ? 0xfed0 : 0xfd8b;
     const uint16_t sun_color = mix_565(low_sun, 0xff32, max(0, light.light - WATER_LIGHT_TWILIGHT));
-    const int sun_opacity = max(10, clarity - max(0, light.sun.y - HORIZON) / 16);
+    const int sun_opacity = max(24, clarity - max(0, light.sun.y - HORIZON) / 16);
     celestial_disk(state, clip, light.sun, sun_color, false, sun_opacity, waterline);
 }
 

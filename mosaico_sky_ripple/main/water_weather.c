@@ -217,8 +217,8 @@ water_location_t water_weather_load(void)
     nvs_handle_t nvs;
     if (nvs_open(NAMESPACE, NVS_READONLY, &nvs) == ESP_OK) {
         if (nvs_get_blob(nvs, LOCATION_KEY, &saved, &size) == ESP_OK && size == sizeof(saved) &&
-                saved.lat >= 327000 && saved.lat <= 391000 &&
-                saved.lon >= 1243000 && saved.lon <= 1321000) {
+                saved.lat >= -900000 && saved.lat <= 900000 &&
+                saved.lon >= -1800000 && saved.lon <= 1800000) {
             result = saved;
         }
         nvs_close(nvs);

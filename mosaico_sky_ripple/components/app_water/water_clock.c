@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "water_clock.h"
+#include "water_timezone.h"
 
 #include <string.h>
 
@@ -98,6 +99,14 @@ bool water_clock_sync(water_clock_t *clock, int64_t unix_seconds, uint64_t now_m
     clock->local_seconds = unix_seconds - start;
     clock->started_ms = now_ms;
     return true;
+}
+
+water_datetime_t water_clock_date_in_zone(int64_t reference_seconds, const char *timezone, int32_t *utc_offset)
+{
+    int32_t offset = 0;
+    water_timezone_offset(timezone, reference_seconds + KST_EPOCH_UNIX_SECONDS, &offset);
+    if (utc_offset) *utc_offset = offset;
+    return water_clock_date(reference_seconds + offset - UTC_OFFSET);
 }
 
 /* Low-precision solar and lunar elements of date, Paul Schlyter.

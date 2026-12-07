@@ -4,6 +4,7 @@
 #include <stdint.h>
 
 #include "esp_gsp.h"
+#include "water_city.h"
 
 typedef struct app_water *app_water_handle_t;
 
@@ -25,12 +26,6 @@ typedef struct {
     app_water_time_status_t (*read_time)(int64_t *unix_seconds);
 } app_water_clock_options_t;
 
-enum { WATER_LOCATION_SCALE = 10000 };
-
-typedef struct {
-    int32_t lat, lon; /* Decimal degrees in units of 0.0001. */
-} water_location_t;
-
 typedef struct {
     int16_t temperature_tenths;
     uint16_t wind_tenths, wind_degrees;
@@ -42,6 +37,10 @@ typedef struct {
     void (*select)(water_location_t location);
     bool (*read)(water_location_t location, water_weather_t *out);
     bool sample;
+    water_city_t city;
+    void (*select_city)(const water_city_t *city);
+    void (*search)(const char *query, unsigned request);
+    void (*search_read)(water_city_search_t *out);
 } app_water_weather_options_t;
 
 esp_gsp_err_t app_water_create(esp_gsp_handle_t ui, const app_water_clock_options_t *clock_options,

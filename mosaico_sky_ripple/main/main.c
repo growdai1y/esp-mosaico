@@ -15,6 +15,7 @@
 #include "water_network_time.h"
 #include "water_weather.h"
 #include "water_gravity.h"
+#include "water_places.h"
 
 static const char *TAG = "mosaico_sky_ripple";
 
@@ -107,6 +108,11 @@ void app_main(void)
             .read_time = water_network_time_status,
         },
     };
+    start.weather_options.city = water_places_load();
+    start.weather_options.location = start.weather_options.city.location;
+    start.weather_options.select_city = water_places_select;
+    start.weather_options.search = water_places_search;
+    start.weather_options.search_read = water_places_read;
     ESP_ERROR_CHECK(iris_screen_mirror_init());
     ESP_ERROR_CHECK(esp_gsp_esp_lcd_start_prepared(&config, &display, prepare_water, &start, &ui));
     if (start.result != ESP_GSP_OK) {
@@ -122,4 +128,5 @@ void app_main(void)
     ESP_LOGI(TAG, "Water animation ready");
     water_network_time_start();
     water_weather_start(start.weather_options.location);
+    water_places_start();
 }

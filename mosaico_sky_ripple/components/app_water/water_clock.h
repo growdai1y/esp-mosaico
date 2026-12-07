@@ -70,4 +70,6 @@ bool water_clock_set(water_clock_t *clock, water_datetime_t date, uint64_t now_m
 bool water_clock_sync(water_clock_t *clock, int64_t unix_seconds, uint64_t now_ms);
 int64_t water_clock_now(const water_clock_t *clock, uint64_t now_ms);
 water_datetime_t water_clock_date(int64_t local_seconds);
+/* Convert the fixed astronomy reference to the selected city's calendar. */
+water_datetime_t water_clock_date_in_zone(int64_t reference_seconds, const char *timezone, int32_t *utc_offset);
 water_sky_t water_clock_sky(int64_t local_seconds, water_location_t where);
