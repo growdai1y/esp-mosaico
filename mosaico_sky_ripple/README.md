@@ -1,4 +1,4 @@
-# Sky Ripple
+# Sky Ripple - Global cities
 
 Sky Ripple is a 480 × 480 interactive sky and water app for ESP32-S31 Mosaico.
 Touch creates ripples and spray; the IMU keeps the water aligned with gravity.
