@@ -1,0 +1,51 @@
+{
+  "schema": "mosaico-ideas/project-release/1",
+  "project": {
+    "title": "Coco - Voice & Text AI Companion",
+    "content_type": "software",
+    "category_id": 29,
+    "boards": [],
+    "tags": [
+      "AI",
+      "Voice",
+      "Companion",
+      "OpenAI"
+    ],
+    "external_links": [
+      {
+        "label": "Source code",
+        "url": "https://github.com/growdai1y/esp-mosaico/tree/main/mosaico_coco",
+        "platform": "github"
+      },
+      {
+        "label": "Coco USB Setup",
+        "url": "https://growdai1y.github.io/coco-setup/",
+        "platform": "other"
+      }
+    ]
+  },
+  "firmware": "release/coco-1.0.0.irisfw",
+  "website": {
+    "readme": "release/README.md",
+    "covers": [
+      "release/coco-cover.png"
+    ],
+    "resources": [],
+    "attachments": [
+      "release/coco-device-demo.mp4"
+    ]
+  },
+  "device": {
+    "default_locale": "en",
+    "presentations": {
+      "en": {
+        "mode": "prebuilt",
+        "display": "release/device/en/display.json"
+      },
+      "zh-CN": {
+        "mode": "prebuilt",
+        "display": "release/device/zh-CN/display.json"
+      }
+    }
+  }
+}

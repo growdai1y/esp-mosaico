@@ -1,0 +1,17 @@
+{
+  "title": "Coco - Voice & Text AI Companion",
+  "summary": "Meet Coco, an animated AI companion for ESP-Mosaico. Hold to speak or type with the English/Korean keyboard, and hear natural replies powered directly by OpenAI. Includes expressive animations, adjustable character size and volume, and a History view for your latest exchange. Bring your own OpenAI API key; no companion server is required.",
+  "category": "Interaction",
+  "category_id": 29,
+  "github": "https://github.com/growdai1y/esp-mosaico/tree/main/mosaico_coco",
+  "content_file": "README.md",
+  "software_file": "coco-1.0.0.irisfw",
+  "draft_url": "https://mosaico.ai/en/publish?code=V4Rh5R4AQcNT",
+  "status": "draft",
+  "media": [
+    "coco-cover.png",
+    "coco-device-demo.mp4"
+  ],
+  "gif_file": "coco-device-demo.gif",
+  "package_file": "coco-1.0.0-ideas.zip"
+}

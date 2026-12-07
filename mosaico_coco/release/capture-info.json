@@ -1,0 +1,13 @@
+{
+  "source": "Physical ESP-Mosaico, USB ESP-Iris screen mirror, captured on-device LVGL screen state; not a simulator or camera recording of the LCD panel.",
+  "captured_at": "2026-12-08T02:03:08.033115+09:00",
+  "resolution": [
+    480,
+    480
+  ],
+  "frame_count": 25,
+  "duration_ms": 24120,
+  "input": "Text RPC: Say hello and introduce yourself as Coco in one cheerful sentence.",
+  "firmware": "Capture-only build based on main fbc8b09; production software package uses the unmodified main firmware.",
+  "notes": "GIF has no audio. Capture includes home, sending, answering and return to ready. Transfer rate limits frame rate; timing preserved."
+}
