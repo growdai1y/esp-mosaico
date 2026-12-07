@@ -188,7 +188,7 @@ static void erase(lv_obj_t *input)
     composition.cursor = lv_textarea_get_cursor_pos(input);
 }
 
-#define LANGUAGE "한/영"
+#define LANGUAGE "EN/KR"
 #define SHIFT "Shift"
 
 static const char *const english[] = {
@@ -260,7 +260,9 @@ static void key_pressed(lv_event_t *event)
         lv_keyboard_def_event_cb(event);
     }
     // Process the selected key before replacing the shifted key map.
-    if (shifted) lv_keyboard_set_mode(keyboard, base);
+    bool character = strcmp(key, LV_SYMBOL_BACKSPACE) && strcmp(key, LV_SYMBOL_LEFT) &&
+                     strcmp(key, LV_SYMBOL_RIGHT) && strcmp(key, LV_SYMBOL_CLOSE) && strcmp(key, LV_SYMBOL_OK);
+    if (shifted && character) lv_keyboard_set_mode(keyboard, base);
 }
 
 lv_obj_t *coco_keyboard_create(lv_obj_t *parent, lv_obj_t *textarea)
@@ -271,7 +273,8 @@ lv_obj_t *coco_keyboard_create(lv_obj_t *parent, lv_obj_t *textarea)
     lv_keyboard_set_map(keyboard, LV_KEYBOARD_MODE_USER_1, korean, widths);
     lv_keyboard_set_map(keyboard, LV_KEYBOARD_MODE_USER_2, korean_shift, widths);
     lv_keyboard_set_textarea(keyboard, textarea);
-    lv_obj_set_style_text_font(keyboard, &coco_hangul_font, LV_PART_ITEMS);
+    extern const lv_font_t coco_large_font;
+    lv_obj_set_style_text_font(keyboard, &coco_large_font, LV_PART_ITEMS);
     lv_obj_remove_event_cb(keyboard, lv_keyboard_def_event_cb);
     lv_obj_add_event_cb(keyboard, key_pressed, LV_EVENT_VALUE_CHANGED, NULL);
     return keyboard;

@@ -1,8 +1,20 @@
 cmake_minimum_required(VERSION 3.16)
-if(NOT DEFINED ENV{MOSAICO_BSP_ROOT})
-    get_filename_component(MOSAICO_BSP_DEFAULT
-        "${CMAKE_CURRENT_LIST_DIR}/../../../esp-mosaico/esp-mosaico-bsp" ABSOLUTE)
-    set(ENV{MOSAICO_BSP_ROOT} "${MOSAICO_BSP_DEFAULT}")
+set(IDF_TARGET "esp32s31" CACHE STRING "Coco hardware target")
+if(NOT SDKCONFIG_DEFAULTS)
+    set(SDKCONFIG_DEFAULTS "sdkconfig.defaults")
 endif()
-include($ENV{IDF_PATH}/tools/cmake/project.cmake)
-project(mosaico_coco)
+set(MOSAICO_UTILS_ROOT "${CMAKE_CURRENT_LIST_DIR}/../vibe-workspace/submodule/esp-mosaico-utils")
+if(NOT MOSAICO_BSP_ROOT)
+    set(MOSAICO_BSP_ROOT "${CMAKE_CURRENT_LIST_DIR}/../vibe-workspace/submodule/esp-mosaico-bsp")
+endif()
+set(ENV{MOSAICO_BSP_ROOT} "${MOSAICO_BSP_ROOT}")
+list(APPEND EXTRA_COMPONENT_DIRS
+    "${MOSAICO_UTILS_ROOT}/mosaico-tools/components/esp_mosaico_app_recovery")
+include("${MOSAICO_UTILS_ROOT}/mosaico-tools/cmake/mosaico_idf_project.cmake")
+project(mosaico_coco VERSION 1.0.0)
+# Vibe Mode updates reuse the installed product bootloader. Match the shared
+# Iris application flow: explicit bootloader/flash targets retain their checks.
+if(TARGET bootloader)
+    set_property(TARGET bootloader PROPERTY EXCLUDE_FROM_ALL TRUE)
+endif()
+include("${MOSAICO_UTILS_ROOT}/mosaico-tools/cmake/system_update.cmake")

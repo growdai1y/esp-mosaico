@@ -1,68 +1,51 @@
-# Mosaico Coco
+﻿# Mosaico Coco
 
-`Coco`는 mosai**CO**와 **CO**dex에서 따온 이름입니다.
+Coco는 ESP-Mosaico에서 녹음한 음성과 화면에 입력한 텍스트를 OpenAI API로 직접 전송합니다. PC 게이트웨이는 필요하지 않습니다.
 
-ESP-Mosaico의 480 × 480 화면에서 음성 또는 텍스트로 Coco에게 질문할 수 있습니다. 최대 8초까지 녹음하며, 0.25초 미만 입력은 건너뜁니다. 보드의 AI 버튼을 누른 채 말하고 손을 떼는 방법도 지원합니다.
+고정 UI 문구는 영어입니다. AI 답변은 질문 언어를 따르는 기존 동작을 유지합니다. 31번 이후의 추가 애니메이션과 탭·쓰다듬기 반응은 제거했습니다.
 
-## 네이티브 ESP32-S31 시뮬레이터
+- 기본 화면은 캐릭터, 오른쪽 위 설정 버튼, 아래쪽 말하기 버튼과 텍스트 입력 아이콘으로 구성됩니다. 텍스트 입력 아이콘을 누르면 큰 한글·영문 IME가 열립니다. Shift는 다음 한 글자에만 적용됩니다.
+- 마이크 아이콘 또는 AI 버튼을 누른 채 말하고 손을 떼면 최대 8초의 녹음을 전송합니다. 녹음·전송·답변 음성 재생 상태를 아이콘으로 표시하고 완료 후 마이크 대기로 돌아갑니다.
+- Settings 탭에서 캐릭터 크기(50~150%)와 볼륨(0~100%, 기본 50%)을 조정합니다. History 탭에는 마지막 성공한 질문·답변 한 쌍만 표시하며 재부팅 후에도 유지됩니다. 설정과 History 글씨는 24px입니다.
+- 음성 답변은 marin 목소리에 차분하고 자연스럽게 밝은 음색 지시를 적용합니다.
+- 하단 288×68 둥근 말하기 버튼은 왼쪽에 아이콘, 오른쪽에 녹음 중·보내는 중·답변 중 상태 문구를 표시합니다. 왼쪽의 68×68 입력 버튼으로 IME를 엽니다. 입력 후 ✓로 전송하고 ×로 닫습니다. 텍스트 질문에도 marin 음성으로 답하고 History에 기록합니다. 요청 실패 시 캐릭터는 error 표정을 유지하고, 녹음 버튼은 즉시 원래 상태로 돌아와 재시도할 수 있습니다. 실패한 질문과 오류 원인은 History에 저장됩니다. 음성 합성 실패 시 생성된 텍스트 답변도 함께 보존합니다.
+- 음성은 녹음 → 음성 인식 API → Responses API → 음성 합성 API 순서로 처리합니다. 기본 모델은 gpt-transcribe, gpt-5.4-mini, gpt-4o-mini-tts입니다. 텍스트 입력은 같은 Responses API로 바로 보냅니다.
+- 기기는 api.openai.com의 audio/transcriptions, responses, audio/speech만 호출합니다. HTTPS 인증서를 검증하며 시계 동기화에는 NTP를 사용합니다. 날씨·뉴스 등 최신 정보는 OpenAI의 web_search 도구로 조회하고, 반환된 출처가 있으면 답변 아래 표시합니다.
+- 대화는 음성 인식 결과와 텍스트 답변으로 최근 4회까지 RAM에 보관합니다. 30분 동안 요청이 없으면 새로 시작합니다. 지역을 생략한 검색은 로컬 설정의 기본 위치를 사용합니다.
 
-프로젝트 폴더에서 `tools/run-native-esp32sim.ps1`을 실행하면 `.env`를 읽는 로컬 게이트웨이와 Windows `esp32sim-s31.exe`의 Mosaico 보드가 시작됩니다. 시뮬레이터의 사각형 LCD가 나타나면 기기 화면에서 아래와 같이 조작합니다. [네이티브 시뮬레이터 화면](http://127.0.0.1:8800/run.html)
+## 기기 설정
 
-- **음성**은 화면 아래 절반을 누르고 말한 뒤, 손을 떼서 보냅니다. 화면 아래 안내가 녹음, 전송, 응답 대기, 재생 상태를 표시합니다. 네이티브 시뮬레이터에서 처음 마이크 권한을 요청하면 허용한 뒤, 아래를 다시 누르고 말합니다. 자동 검증에서만 `COCO_SIM_SAMPLE_WAV`로 샘플을 지정할 수 있습니다.
-- **텍스트**는 화면 위 절반을 터치해 키보드를 열고, `Send`로 보냅니다. **한/영** 키로 두벌식 한글과 영어를 전환합니다. 답변은 Mochi 아래 말풍선에 표시됩니다.
+Wi-Fi는 Vibe Mode에 저장된 설정을 읽습니다. menuconfig의 Mosaico Coco에서 SSID를 지정하면 해당 빌드의 설정을 우선합니다. OpenAI API 키는 빌드에 넣지 않고 **Coco 실행 → PC 웹페이지에서 USB 연결 → 키 붙여넣기 → 기기에 저장 → 재부팅**으로 설정합니다. [USB 설정 가이드](setup/README.md)를 따르세요. 키는 보호되는 공통 `sysmeta` NVS의 `coco_keys` 공간에 저장하므로, 정상적인 Vibe 앱 교체 후 Coco를 재설치해도 재사용합니다. 일반 Shared information 문자열의 256바이트 제한과 별개로 1024바이트 키를 지원합니다. 기존 `nvs/coco` 키는 첫 실행에 복사·검증 후 이전 저장소에서 삭제합니다. 설정의 **OpenAI 키 보기**는 저장된 전체 값을 보여주며, **OpenAI 키 삭제**를 두 번 누르면 공통·이전 저장소의 해당 키만 삭제합니다. 삭제 후에는 USB로 재설정하고 재부팅하세요. 공장 초기화 시 키도 삭제됩니다. 키가 없는 기기도 USB 설정 화면을 사용할 수 있습니다.
 
-Mochi는 녹음 중에 `listening`, 전송 중에 `focus`, 응답 대기 중에 `thinking` 표정을 재생합니다. OpenAI가 응답에 맞춰 30개 중 하나를 선택하면 LCD가 해당 표정을 재생합니다. 원본 GIF와 목록은 `artifacts/mochi`에 있습니다. 원본을 바꾼 뒤 `python tools/pack-mochi.py`로 펌웨어용 데이터를 갱신합니다. 변환에는 Pillow가 필요합니다.
+## 빌드와 Vibe Mode 설치
 
-음성과 텍스트 답변은 핵심만 한두 문장으로 전달합니다. 날씨와 시세에 필요한 조회는 게이트웨이에서 처리합니다.
+ESP-IDF는 7b9cc1ac79f865983f59bb8ff3ff43eb74ff1dbe, 타깃은 esp32s31입니다. 이 저장소의 vibe-workspace/submodule에 있는 BSP와 utils를 사용합니다. Windows GCC 16 패키지의 불완전한 헤더 변형을 피하기 위해 RTTI와 예외를 켭니다.
 
-## PC 게이트웨이 실행
-
-Node.js 24와 [OpenAI API 키](https://platform.openai.com/api-keys)가 필요합니다. PC와 Mosaico를 같은 신뢰할 수 있는 로컬 네트워크에 연결합니다. 녹음과 기기 토큰은 로컬 HTTP로 PC에 전달되고, PC는 OpenAI에 TLS WebSocket으로 연결합니다. OpenAI API 키는 PC 환경변수에만 저장합니다.
-
-```powershell
-cd C:\dev\git\esp-mosaico\mosaico_coco
-$env:OPENAI_API_KEY = '<OpenAI API 키>'
-$env:COCO_DEVICE_TOKEN = [guid]::NewGuid().ToString('N')
-$env:COCO_HOST = '<Mosaico에서 접속 가능한 PC의 IPv4 주소>'
-node server.mjs
-```
-
-프로젝트의 `.env`에 설정을 보관하는 경우 `node --env-file=.env server.mjs`로 실행합니다. 기존 `OPEN_API_KEY` 이름도 지원합니다. `.env`는 Git에서 제외됩니다.
-
-게이트웨이 기본 포트는 8787입니다. 필요한 경우 Windows 방화벽에서 해당 포트의 인바운드 연결을 사설 네트워크에 허용합니다. 기기 설정에도 동일한 `COCO_DEVICE_TOKEN` 값을 입력합니다. 기본 모델은 `gpt-realtime-2.1-mini`이며 `COCO_MODEL`로 바꿀 수 있습니다.
-
-## 텍스트 요청
-
-같은 PC에서 `http://127.0.0.1:8787/`을 열면 요청 문장만 입력해 답변을 받을 수 있습니다. LAN에서 웹 화면을 열 때는 기기 토큰도 입력합니다. 프로그램에서 호출할 때는 `POST /text`에 기기 토큰을 Bearer 인증으로 보내고, 본문과 응답에 `text/plain; charset=utf-8`을 사용합니다.
-
-## 최신 정보 조회
-
-현재 시각, 날짜, 요일은 게이트웨이가 실행 중인 PC의 시계를 사용합니다. 기본 시간대는 한국(`Asia/Seoul`)입니다. `COCO_TIME_ZONE`으로 기본 시간대를 바꾸거나 질문에 원하는 도시의 시간을 지정할 수 있습니다.
-
-지역이 필요한 질문에서 장소를 생략하면 `.env`의 `COCO_DEFAULT_LOCATION`, `COCO_DEFAULT_CITY`, `COCO_DEFAULT_COUNTRY`를 사용합니다. 질문에 명시한 지역은 기본 위치보다 우선합니다.
-
-일반 대화는 OpenAI Realtime API가 답합니다. 현재 날씨와 단기 예보는 [Open-Meteo](https://open-meteo.com/en/docs)에서 지역과 시간대에 맞춰 조회합니다. 현재 날씨 값은 기상 모델의 추정치입니다. 국내 주식의 최신가는 네이버 증권에서 조회하며 답변에 거래소와 시세 기준 시각을 함께 표시합니다. 한국거래소(KRX)를 기본으로 사용하고, 넥스트레이드를 지정하면 NXT 시세를 조회합니다. 그 밖의 시세, 뉴스, 환율, 일정은 OpenAI Responses API의 `web_search`로 조회합니다. 검색으로 가져온 시세는 지연될 수 있습니다. 검색 기본 모델은 `gpt-5.4-mini`이며 `COCO_SEARCH_MODEL`로 변경할 수 있습니다.
-
-## OpenAI 처리 내역 확인
-
-1. [OpenAI Platform Logs](https://platform.openai.com/logs)에서 Coco API 키가 속한 프로젝트를 선택합니다.
-2. **Traces**에서 `Mosaico Coco`를 찾아 Realtime 질문, 도구 호출과 응답을 확인합니다.
-3. **Responses** 로그에서는 검색에 사용한 질문과 `web_search_call` 결과를 확인합니다. 검색 요청의 `resp_…` ID는 게이트웨이 콘솔에도 표시됩니다. 검색 응답은 OpenAI의 일반 Responses 보존 설정으로 저장됩니다.
-
-## 보드 설정과 실행
-
-이 프로젝트는 ESP32-S31용 독립 펌웨어입니다. 플래시하면 보드의 부팅 앱이 Coco로 바뀝니다. ESP-IDF 6.2와 ESP-Mosaico BSP를 사용합니다. 기본 BSP 경로는 `C:\dev\esp-mosaico\esp-mosaico-bsp`이며 다른 위치에서는 빌드 전에 `MOSAICO_BSP_ROOT`에 경로를 지정합니다.
+저장소 루트에서 ESP-IDF 환경을 준비한 뒤:
 
 ```powershell
-cd C:\dev\git\esp-mosaico\mosaico_coco
-. C:\dev\esp-mosaico\activate.ps1
-idf.py menuconfig
-idf.py build
-idf.py -p COMx flash monitor
+$env:IDF_TARGET = 'esp32s31'
+$env:IDF_TOOLS_PATH = 'C:/dev/esp-mosaico-sdk/idf-tools'
+# This Windows toolchain needs its normalized multilib header directory.
+$env:CPLUS_INCLUDE_PATH = 'C:/dev/esp-mosaico-sdk/idf-tools/tools/riscv32-esp-elf/esp-16.1.0_20260609/riscv32-esp-elf/riscv32-esp-elf/include/c++/16.1.0/riscv32-esp-elf/rv32imafc_zicsr_zmmul_zaamo_zalrsc_zca_zcf/ilp32f'
+python vibe-workspace/submodule/esp-mosaico-utils/mosaico-tools/skills/idf-low-noise-build/scripts/idf_low_noise_build.py --project mosaico_coco --idf-path C:/dev/esp-mosaico-sdk/idf doctor
+python vibe-workspace/submodule/esp-mosaico-utils/mosaico-tools/skills/idf-low-noise-build/scripts/idf_low_noise_build.py --project mosaico_coco --idf-path C:/dev/esp-mosaico-sdk/idf build
+python vibe-workspace/mosaico.py iris system-update --project mosaico_coco
 ```
 
-`menuconfig`의 **Mosaico Coco** 메뉴에서 **Wi-Fi SSID**, **Wi-Fi password**, **Voice gateway URL including /voice**, **Gateway device token**을 설정합니다. URL 형식은 `http://<PC IPv4>:8787/voice`입니다. `COMx`를 보드의 실제 포트로 바꿉니다. 보드의 AI 버튼도 누르는 동안 녹음합니다.
+Vibe Mode의 유지 영역과 기기 설정을 보존합니다. 일반 앱은 OTA 쓰기를 하지 않으며 USB Iris를 통해 상태·로그와 Vibe Mode 진입을 제공합니다. 화면·오디오·네트워크 드라이버와 작업 생성이 성공한 다음 새 이미지를 정상으로 승인합니다.
 
-답변을 받은 뒤 음성 또는 텍스트로 “그럼 내일은?”처럼 이어서 물을 수 있습니다. 보드가 부팅할 때 공통 대화 ID를 만들고, 게이트웨이는 최근 질문과 답변을 최대 네 차례까지 텍스트로 기억합니다. 30분 동안 대화가 없거나 보드 또는 게이트웨이를 재시작하면 새 대화로 시작합니다.
+## 검증
 
-게이트웨이는 `GET /health`로 상태를 확인할 수 있습니다. `POST /voice`는 기기 토큰을 Bearer 인증으로 받고, 입력과 출력에 24 kHz 모노 signed 16-bit little-endian PCM을 사용합니다. [OpenAI Realtime 음성 처리 문서](https://developers.openai.com/api/docs/guides/realtime-conversations)
+[프로토콜 테스트](tests/test_openai_protocol.c)는 WAV multipart, Responses 웹 검색 요청, 출처와 답변 파싱, TTS 요청 및 잘못된 응답 거부를 검사합니다. 기기 입력 경로는 다음 RPC로 검증합니다.
+
+```powershell
+python vibe-workspace/mosaico.py iris rpc 0xc0c0 1 --payload "Reply only with OK" --project mosaico_coco
+```
+
+개발용 Iris RPC 0xc0c0/1에 UTF-8 질문을 보내면 텍스트 요청 큐로 제출하며, 답변은 History에 표시됩니다.
+RPC 0xc0c0/2는 정상 녹음 경로로 8초 동안 마이크를 녹음하고 OpenAI 음성 응답을 재생하는 기기 검증용 입력입니다.
+
+이전 server.mjs, text.html과 게이트웨이 도구는 과거 PC 중계 방식의 자료이며 현재 기기 펌웨어에서는 사용하지 않습니다. tools/run-native-esp32sim.ps1은 현재 빌드의 System Update 번들을 네이티브 Windows Mosaico 시뮬레이터에서 실행합니다. -Check는 부팅 화면을 캡처하고 종료하며, Wi-Fi·실제 마이크·스피커 검증은 물리 기기에서 수행합니다.
+
+현재 Speech API의 gpt-4o-mini-tts는 공식 문서상 2027-01-06 지원 종료 예정입니다. 이후에는 [권장 Realtime 음성 합성 경로](https://developers.openai.com/api/docs/guides/text-to-speech)로 전환해야 합니다.

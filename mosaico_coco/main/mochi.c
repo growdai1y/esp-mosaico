@@ -1,4 +1,6 @@
 #include "mochi.h"
+#include "coco_media.h"
+#include "src/misc/cache/instance/lv_image_cache.h"
 
 #include <string.h>
 #include "zlib.h"
@@ -14,6 +16,9 @@ static lv_obj_t *image;
 static lv_timer_t *timer;
 static lv_image_dsc_t descriptor;
 static uint16_t *pixels;
+static uint16_t *back_pixels;
+static unsigned source_width, source_height;
+static uint16_t colors[PALETTE_BYTES / 2];
 static uint8_t *indices;
 static const uint8_t *frames, *current_clip, *next_frame;
 static uint16_t clip_count, frames_left;
@@ -66,18 +71,20 @@ static void advance_frame(lv_timer_t *unused)
         return;
     }
     next_frame = palette + length;
-    const size_t pixel_count = descriptor.data_size / sizeof(*pixels);
+    const size_t pixel_count = source_width * source_height;
     uLongf output_length = pixel_count;
     if (uncompress(indices, &output_length, palette + PALETTE_BYTES, length - PALETTE_BYTES) != Z_OK ||
         output_length != pixel_count) {
         lv_timer_pause(timer);
         return;
     }
-    uint16_t colors[PALETTE_BYTES / 2];
     for (unsigned i = 0; i < PALETTE_BYTES / 2; ++i) colors[i] = read16(palette + 2 * i);
-    for (size_t i = 0; i < pixel_count; ++i) {
-        pixels[i] = colors[indices[i] & (PALETTE_BYTES / 2 - 1)];
-    }
+    coco_indexed_scale(indices, source_width, source_height, colors, back_pixels,
+                        descriptor.header.w, descriptor.header.h, descriptor.header.stride);
+    uint16_t *swap = pixels; pixels = back_pixels; back_pixels = swap;
+    lv_image_cache_drop(&descriptor);
+    descriptor.data = (const uint8_t *)pixels;
+    lv_image_set_src(image, &descriptor);
     --frames_left;
     lv_obj_invalidate(image);
     lv_timer_set_period(timer, duration);
@@ -91,23 +98,27 @@ void mochi_create(lv_obj_t *parent)
     if (!width || width > 480 || !height || height > 240 ||
         (size_t)(asset_end - asset) < HEADER_SIZE + (size_t)count * ENTRY_SIZE) return;
     clip_count = count;
+    source_width = width; source_height = height;
     frames = asset + HEADER_SIZE + clip_count * ENTRY_SIZE;
     descriptor = (lv_image_dsc_t){
         .header = {.magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_RGB565,
                    .w = width, .h = height, .stride = width * sizeof(*pixels)},
         .data_size = (uint32_t)width * height * sizeof(*pixels),
     };
-    uint8_t *buffer = heap_caps_calloc(3, (size_t)width * height, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    const unsigned max_width = width * 225 / 100, max_height = height * 225 / 100;
+    const size_t plane_bytes = ((max_width * 2 + 3) & ~3U) * max_height;
+    uint8_t *buffer = heap_caps_calloc(1, plane_bytes * 2 + (size_t)width * height, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (!buffer) {
         ESP_LOGE("mochi", "Could not allocate the expression image");
         return;
     }
     pixels = (uint16_t *)buffer;
-    indices = buffer + descriptor.data_size;
+    back_pixels = (uint16_t *)(buffer + plane_bytes);
+    indices = buffer + plane_bytes * 2;
     descriptor.data = (const uint8_t *)pixels;
     image = lv_image_create(parent);
     lv_image_set_src(image, &descriptor);
-    lv_obj_align(image, LV_ALIGN_TOP_MID, 0, 144);
+    lv_obj_align(image, LV_ALIGN_CENTER, 0, -16);
     timer = lv_timer_create(advance_frame, 100, NULL);
     mochi_show("idle");
 }
@@ -128,4 +139,24 @@ void mochi_show(const char *expression)
 void mochi_pause(void)
 {
     if (timer) lv_timer_pause(timer);
+}
+void mochi_set_scale(int percent)
+{
+    if (!image) return;
+    if (percent < 50) percent = 50;
+    if (percent > 150) percent = 150;
+    // Rasterize once per animation frame instead of transforming every LCD strip.
+    lv_obj_invalidate(image);
+    lv_image_cache_drop(&descriptor);
+    descriptor.header.w = source_width * percent * 3 / 200;
+    descriptor.header.h = source_height * percent * 3 / 200;
+    descriptor.header.stride = (descriptor.header.w * 2 + 3) & ~3U;
+    descriptor.data_size = descriptor.header.stride * descriptor.header.h;
+    coco_indexed_scale(indices, source_width, source_height, colors, back_pixels,
+                        descriptor.header.w, descriptor.header.h, descriptor.header.stride);
+    uint16_t *swap = pixels; pixels = back_pixels; back_pixels = swap;
+    descriptor.data = (const uint8_t *)pixels;
+    lv_image_set_scale(image, 256);
+    lv_image_set_src(image, &descriptor);
+    lv_obj_align(image, LV_ALIGN_CENTER, 0, -16);
 }

@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'none'; img-src 'self'; form-action 'none'; base-uri 'none'">
+  <title>Coco · USB Setup</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main>
+    <div class="brand">MOSAICO / COCO</div>
+    <h1>Start Coco with your own key</h1>
+    <p class="intro">Save your key once over USB. Then use Coco without a PC.</p>
+    <ol class="steps"><li>Run Coco</li><li>USB connection</li><li>Save key</li></ol>
+    <section aria-labelledby="connection-title">
+      <div class="section-head"><h2 id="connection-title">1. Connect Coco</h2><span id="badge">Disconnected</span></div>
+      <p>Run Coco from Vibe Mode and connect it to your PC with a USB data cable.</p>
+      <button id="connect" type="button">Connect Mosaico via USB</button>
+      <button id="disconnect" class="secondary" type="button" disabled>Disconnect</button>
+      <p class="detail">If two ports appear, select the control / console port. Try the other port if it does not respond. Disconnect other Mosaico tools first.</p>
+      <p id="device" class="device" hidden></p>
+    </section>
+    <section aria-labelledby="key-title">
+      <div class="section-head"><h2 id="key-title">2. Save your API key</h2><span id="registered">Key status unknown</span></div>
+      <form id="form">
+        <label for="key">OpenAI API key</label>
+        <div class="key-row"><input id="key" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="Paste your API key here" disabled><button id="reveal" class="secondary" type="button" aria-pressed="false" disabled>Show</button></div>
+        <p class="detail">Your key is saved only on the USB-connected device. This page does not send it to an external server. Saving a new key replaces the previous key.</p>
+        <button id="save" type="submit" disabled>Save to device</button>
+      </form>
+    </section>
+    <p id="status" role="status" aria-live="polite">Run Coco, then click Connect Mosaico via USB.</p>
+    <aside><strong>After saving</strong><p>Disconnect and restart Coco. Reconnect to check that the key is saved, then unplug USB. A saved key does not confirm successful API authentication.</p></aside>
+    <p class="footer">Coco uses your Vibe Mode Wi-Fi settings. You do not need to copy files to the device.</p>
+  </main>
+  <script type="module" src="app.mjs"></script>
+</body>
+</html>

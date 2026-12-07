@@ -8,13 +8,21 @@ config COCO_WIFI_PASSWORD
     string "Wi-Fi password"
     default ""
 
-config COCO_SERVER_URL
-    string "Voice gateway URL including /voice"
-    default "http://192.168.0.2:8787/voice"
+config COCO_OPENAI_STT_MODEL
+    string "OpenAI transcription model"
+    default "gpt-transcribe"
 
-config COCO_DEVICE_TOKEN
-    string "Gateway device token"
-    default ""
+config COCO_OPENAI_TTS_MODEL
+    string "OpenAI speech synthesis model"
+    default "gpt-4o-mini-tts"
+
+config COCO_OPENAI_TEXT_MODEL
+    string "OpenAI Responses model"
+    default "gpt-5.4-mini"
+
+config COCO_DEFAULT_LOCATION
+    string "Default location for weather and local web searches"
+    default "Hwaseong-si, Gyeonggi-do, South Korea"
 
 config COCO_SIM_CONSOLE
     bool "Accept text requests on the native simulator UART console"

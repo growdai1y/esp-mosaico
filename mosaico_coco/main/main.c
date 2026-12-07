@@ -8,22 +8,30 @@
 #include <strings.h>
 
 #include "bsp/esp_mosaico.h"
-#include "coco_keyboard.h"
+#include "app_config.h"
+#include "coco_ui.h"
+#include "coco_media.h"
+extern const lv_font_t coco_hangul_font;
 #include "mochi.h"
 #include "driver/gpio.h"
 #include "driver/uart.h"
 #include "esp_event.h"
 #include "esp_heap_caps.h"
-#include "esp_http_client.h"
+#include "coco_openai.h"
+#include "coco_settings.h"
+#include "coco_settings_rpc.h"
+#include "esp_iris.h"
 #include "esp_log.h"
 #include "esp_netif.h"
-#include "esp_random.h"
+#include "esp_netif_sntp.h"
 #include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/event_groups.h"
 #include "freertos/queue.h"
 #include "freertos/task.h"
 #include "nvs_flash.h"
+#include "iris_ota_support.h"
+#include "mbedtls/platform_util.h"
 
 #define SAMPLE_RATE 24000
 #define CHUNK_SAMPLES (SAMPLE_RATE / 50)
@@ -35,229 +43,145 @@ static const char *TAG = "mosaico_coco";
 static EventGroupHandle_t wifi_state;
 static int16_t codec_frames[CHUNK_SAMPLES * 4];
 static QueueHandle_t text_requests;
-static char conversation_id[33];
-static lv_obj_t *bubble, *bubble_tail, *answer_label, *editor, *input, *keyboard;
-static lv_obj_t *voice_hint;
-static lv_timer_t *waiting_face_timer;
-static uint32_t sending_tick;
-
 enum { TURN_OFFLINE, TURN_IDLE, TURN_EDITING, TURN_TOUCH, TURN_RELEASED, TURN_BUTTON, TURN_REQUEST };
 static atomic_int turn = TURN_OFFLINE;
-
-typedef struct {
-    char text[1025];
-} text_request_t;
-
+static atomic_bool key_removed;
+static int editing_origin = TURN_IDLE;
+typedef struct { char text[1025]; } text_request_t;
+static bool screen_ready;
 static bool change_turn(int from, int to)
 {
     return atomic_compare_exchange_strong(&turn, &from, to);
 }
-
-static void ready_for_input(void)
+static void show_face(const char *expression, const char *error)
 {
-    atomic_store(&turn, TURN_IDLE);
-    ESP_LOGI(TAG, "Mochi input: ready");
-}
-
-static void show_face_status_locked(const char *expression, const char *reply, const char *status)
-{
-    if (waiting_face_timer) {
-        lv_timer_pause(waiting_face_timer);
-        if (!strcmp(expression, "focus")) {
-            sending_tick = lv_tick_get();
-        } else if (!reply && !status && !strcmp(expression, "thinking")) {
-            const uint32_t elapsed = lv_tick_elaps(sending_tick);
-            if (elapsed < 250) {
-                // Let the sending pose reach the LCD without delaying the request.
-                lv_timer_set_period(waiting_face_timer, 250 - elapsed);
-                lv_timer_reset(waiting_face_timer);
-                lv_timer_resume(waiting_face_timer);
-                return;
-            }
-        }
-    }
-    mochi_show(expression);
-    if (!status && !reply) {
-        if (!strcmp(expression, "listening")) status = "녹음 중, 떼면 전송";
-        else if (!strcmp(expression, "focus")) status = "보내는 중";
-        else if (!strcmp(expression, "thinking")) status = "답변을 기다리는 중";
-    }
-    lv_label_set_text(voice_hint, status ? status : "누르고 말하기");
-    if (reply) {
-        lv_label_set_text(answer_label, reply);
-        lv_obj_remove_flag(bubble, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_remove_flag(bubble_tail, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_scroll_to_y(bubble, 0, LV_ANIM_OFF);
-    } else {
-        lv_obj_add_flag(bubble, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_add_flag(bubble_tail, LV_OBJ_FLAG_HIDDEN);
-    }
-}
-
-static void show_face_locked(const char *expression, const char *reply)
-{
-    show_face_status_locked(expression, reply, NULL);
-}
-
-static void show_waiting_face(lv_timer_t *timer)
-{
-    (void)timer;
-    show_face_locked("thinking", NULL);
-}
-
-static void show_face(const char *expression, const char *reply)
-{
-    if (answer_label && bsp_display_lock(-1)) {
-        show_face_locked(expression, reply);
+    if (screen_ready && bsp_display_lock(-1)) {
+        coco_ui_state(expression, error);
         bsp_display_unlock();
     }
 }
-
+static void ready_for_input(void)
+{
+    if (bsp_display_lock(-1)) {
+        if (atomic_load(&key_removed)) {
+            atomic_store(&turn, TURN_OFFLINE);
+            coco_ui_setup_notice("OpenAI key deleted.\nSet up via USB, then restart Coco.");
+        } else if (atomic_load(&turn) == TURN_EDITING) {
+            // Wi-Fi may finish startup while the user is composing offline.
+            editing_origin = TURN_IDLE;
+        } else {
+            coco_ui_state("idle", NULL);
+            atomic_store(&turn, TURN_IDLE);
+        }
+        bsp_display_unlock();
+    }
+    ESP_LOGI(TAG, "Mochi input: ready");
+}
+static void show_openai_reply(const char *expression, const coco_openai_reply_t *reply)
+{
+    if (bsp_display_lock(-1)) {
+        coco_ui_reply(reply);
+        coco_ui_state(expression, NULL);
+        bsp_display_unlock();
+    }
+}
+static void show_request_error(const coco_openai_reply_t *reply, const char *question)
+{
+    if (bsp_display_lock(-1)) {
+        coco_ui_failure(reply->question ? reply->question : question, reply->text,
+                        reply->error[0] ? reply->error : "Response processing failed");
+        bsp_display_unlock();
+    }
+}
 static void speech_area_event(lv_event_t *event)
 {
     lv_event_code_t code = lv_event_get_code(event);
     if (code == LV_EVENT_PRESSED && change_turn(TURN_IDLE, TURN_TOUCH)) {
-        ESP_LOGI(TAG, "Mochi input: busy");
-        show_face_locked("listening", NULL);
+        coco_ui_state("listening", NULL);
     } else if ((code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST) && change_turn(TURN_TOUCH, TURN_RELEASED)) {
-        show_face_locked("focus", NULL);
+        coco_ui_state("focus", NULL);
     }
 }
-
-static void close_editor(void)
+// Development input remains available without any on-screen keyboard.
+static esp_err_t text_input_rpc(const esp_iris_rpc_request_t *request, uint8_t *response,
+                               size_t capacity, size_t *size, void *context)
 {
-    coco_keyboard_commit();
-    lv_obj_add_flag(editor, LV_OBJ_FLAG_HIDDEN);
-    lv_obj_add_flag(keyboard, LV_OBJ_FLAG_HIDDEN);
-}
-
-static void send_click(lv_event_t *event)
-{
-    (void)event;
-    const char *text = lv_textarea_get_text(input);
-    if (!text[0] || atomic_load(&turn) != TURN_EDITING) return;
-    if (strlen(text) >= sizeof(((text_request_t *)0)->text)) {
-        lv_textarea_set_placeholder_text(input, "메시지가 너무 길어요");
-        return;
+    (void)response; (void)capacity; (void)context;
+    if (!request->payload_size || request->payload_size >= sizeof(((text_request_t *)0)->text) ||
+        memchr(request->payload, 0, request->payload_size)) return ESP_ERR_INVALID_ARG;
+    if (!change_turn(TURN_IDLE, TURN_REQUEST)) return ESP_ERR_INVALID_STATE;
+    text_request_t message = {0};
+    memcpy(message.text, request->payload, request->payload_size);
+    if (xQueueSend(text_requests, &message, 0) != pdPASS) {
+        ready_for_input(); return ESP_FAIL;
     }
-    text_request_t request = {0};
-    strcpy(request.text, text);
-    if (!change_turn(TURN_EDITING, TURN_REQUEST)) return;
-    if (xQueueSend(text_requests, &request, 0) == pdPASS) {
-        close_editor();
-        show_face_locked("focus", NULL);
-        lv_textarea_set_text(input, "");
-    } else atomic_store(&turn, TURN_EDITING);
+    show_face("focus", NULL); *size = 0; return ESP_OK;
 }
-
-static void keyboard_event(lv_event_t *event)
+static esp_err_t voice_input_rpc(const esp_iris_rpc_request_t *request, uint8_t *response,
+                                size_t capacity, size_t *size, void *context)
 {
-    lv_event_code_t code = lv_event_get_code(event);
-    if (code == LV_EVENT_CLICKED && change_turn(TURN_IDLE, TURN_EDITING)) {
-        ESP_LOGI(TAG, "Mochi input: busy");
-        coco_keyboard_commit();
-        mochi_pause();
-        lv_obj_remove_flag(editor, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_remove_flag(keyboard, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_add_state(input, LV_STATE_FOCUSED);
-    } else if (code == LV_EVENT_READY) {
-        send_click(event);
-    } else if (code == LV_EVENT_CANCEL && change_turn(TURN_EDITING, TURN_IDLE)) {
-        close_editor();
-        mochi_show("idle");
-        ESP_LOGI(TAG, "Mochi input: ready");
+    (void)response; (void)capacity; (void)context;
+    if (request->payload_size) return ESP_ERR_INVALID_ARG;
+    if (!change_turn(TURN_IDLE, TURN_TOUCH)) return ESP_ERR_INVALID_STATE;
+    show_face("listening", NULL); *size = 0; return ESP_OK;
+}
+static bool text_input_event(const char *text)
+{
+    if (!text) {
+        int origin = atomic_load(&turn);
+        if ((origin != TURN_IDLE && origin != TURN_OFFLINE) || !change_turn(origin, TURN_EDITING)) return false;
+        editing_origin = origin; return true;
     }
+    if (!text[0]) {
+        if (!change_turn(TURN_EDITING, editing_origin)) return false;
+        coco_ui_state(editing_origin == TURN_OFFLINE ? "offline" : "idle", NULL);
+        return true;
+    }
+    if (strlen(text) >= sizeof(((text_request_t *)0)->text) || editing_origin == TURN_OFFLINE ||
+        !wifi_state || !(xEventGroupGetBits(wifi_state) & WIFI_READY)) return false;
+    if (!change_turn(TURN_EDITING, TURN_REQUEST)) return false;
+    text_request_t message = {0}; strcpy(message.text, text);
+    if (xQueueSend(text_requests, &message, 0) != pdPASS) {
+        atomic_store(&turn, TURN_EDITING); return false;
+    }
+    coco_ui_state("focus", NULL); return true;
 }
-
-static lv_obj_t *make_area(lv_obj_t *parent, int y)
+static esp_err_t reset_saved_key(void)
 {
-    lv_obj_t *area = lv_obj_create(parent);
-    lv_obj_remove_style_all(area);
-    lv_obj_remove_flag(area, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_set_pos(area, 0, y);
-    lv_obj_set_size(area, 480, 240);
-    return area;
+    int origin = atomic_load(&turn);
+    if ((origin != TURN_IDLE && origin != TURN_OFFLINE) || !change_turn(origin, TURN_EDITING))
+        return ESP_ERR_INVALID_STATE;
+    esp_err_t err = coco_settings_key_delete();
+    if (err == ESP_OK) atomic_store(&key_removed, true);
+    atomic_store(&turn, err == ESP_OK ? TURN_OFFLINE : origin);
+    return err;
 }
-
-static void start_screen(void)
+static bool start_screen(void)
 {
     bsp_display_config_t display = BSP_DISPLAY_DEFAULT_CONFIG();
-    // Use partial refresh because the BSP's QSPI bus caps transfers at eight full-width rows.
-    display.tear_avoid_mode = ESP_LV_ADAPTER_TEAR_AVOID_MODE_NONE;
-    display.buffer_height = 8;
-    if (!bsp_display_start_with_config(&display) || !bsp_display_lock(-1)) {
-        ESP_LOGE(TAG, "Could not initialize the display");
-        return;
-    }
+    // Render a complete dirty region before TE-synchronized submission. The LCD
+    // SPI driver splits large transfers to the bus's 8-line DMA transaction size.
+    display.tear_avoid_mode = ESP_LV_ADAPTER_TEAR_AVOID_MODE_TE_SYNC;
+    display.buffer_height = BSP_LCD_V_RES;
+    if (!bsp_display_start_with_config(&display) || !bsp_display_lock(-1)) return false;
+    bsp_board_variant_t variant;
+    ESP_ERROR_CHECK(bsp_board_variant_get(&variant));
+    const gpio_num_t lcd_pins[] = {variant == BSP_BOARD_VARIANT_V1_0 ? BSP_LCD_SCL_V1_0 : BSP_LCD_SCL_V1_2,
+                                  BSP_LCD_DATA0, BSP_LCD_DATA1, BSP_LCD_DATA2, BSP_LCD_DATA3};
+    // The BSP defaults to weakest drive at 40 MHz; use margin for dynamic redraws.
+    for (size_t i=0; i<sizeof(lcd_pins)/sizeof(lcd_pins[0]); ++i)
+        ESP_ERROR_CHECK(gpio_set_drive_capability(lcd_pins[i], GPIO_DRIVE_CAP_2));
+    ESP_LOGI(TAG, "LCD TE sync, 480-line render buffer, QSPI drive 2 (40 MHz)");
     lv_obj_t *root = lv_screen_active();
     lv_obj_remove_flag(root, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_set_style_bg_color(root, lv_color_black(), 0);
-    lv_obj_set_style_text_color(root, lv_color_hex(0xb3a998), 0);
+    lv_obj_set_style_text_color(root, lv_color_hex(0xeee8df), 0);
     lv_obj_set_style_text_font(root, &coco_hangul_font, 0);
-    mochi_create(root);
-
-    lv_obj_t *hint = lv_label_create(root);
-    lv_label_set_text(hint, "터치해서 메시지 입력");
-    lv_obj_align(hint, LV_ALIGN_TOP_MID, 0, 36);
-    voice_hint = lv_label_create(root);
-    lv_label_set_text(voice_hint, "누르고 말하기");
-    lv_obj_align(voice_hint, LV_ALIGN_BOTTOM_MID, 0, -12);
-
-    bubble_tail = lv_obj_create(root);
-    lv_obj_remove_style_all(bubble_tail);
-    lv_obj_set_size(bubble_tail, 18, 18);
-    lv_obj_align(bubble_tail, LV_ALIGN_TOP_MID, 0, 289);
-    lv_obj_set_style_transform_rotation(bubble_tail, 450, 0);
-    lv_obj_set_style_bg_color(bubble_tail, lv_color_hex(0xfff5da), 0);
-    lv_obj_set_style_bg_opa(bubble_tail, LV_OPA_COVER, 0);
-    lv_obj_remove_flag(bubble_tail, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
-    bubble = lv_obj_create(root);
-    lv_obj_set_size(bubble, 432, 139);
-    lv_obj_align(bubble, LV_ALIGN_TOP_MID, 0, 302);
-    lv_obj_set_style_radius(bubble, 18, 0);
-    lv_obj_set_style_bg_color(bubble, lv_color_hex(0xfff5da), 0);
-    lv_obj_set_style_text_color(bubble, lv_color_hex(0x222018), 0);
-    lv_obj_set_style_border_width(bubble, 0, 0);
-    answer_label = lv_label_create(bubble);
-    lv_obj_set_width(answer_label, lv_pct(100));
-    lv_label_set_long_mode(answer_label, LV_LABEL_LONG_MODE_WRAP);
-    lv_obj_add_flag(bubble, LV_OBJ_FLAG_HIDDEN);
-    lv_obj_add_flag(bubble_tail, LV_OBJ_FLAG_HIDDEN);
-
-    lv_obj_add_event_cb(make_area(root, 0), keyboard_event, LV_EVENT_CLICKED, NULL);
-    lv_obj_t *speech_area = make_area(root, 240);
-    lv_obj_add_flag(speech_area, LV_OBJ_FLAG_PRESS_LOCK);
-    lv_obj_add_event_cb(speech_area, speech_area_event, LV_EVENT_PRESSED, NULL);
-    lv_obj_add_event_cb(speech_area, speech_area_event, LV_EVENT_RELEASED, NULL);
-    lv_obj_add_event_cb(speech_area, speech_area_event, LV_EVENT_PRESS_LOST, NULL);
-
-    editor = make_area(root, 0);
-    lv_obj_set_style_bg_color(editor, lv_color_hex(0x121110), 0);
-    lv_obj_set_style_bg_opa(editor, LV_OPA_COVER, 0);
-    input = lv_textarea_create(editor);
-    lv_obj_set_pos(input, 24, 156);
-    lv_obj_set_size(input, 342, 48);
-    lv_obj_set_style_text_font(input, &coco_hangul_font, LV_PART_MAIN);
-    lv_textarea_set_one_line(input, true);
-    lv_textarea_set_max_length(input, 1024);
-    lv_textarea_set_placeholder_text(input, "메시지 입력");
-    lv_obj_t *send = lv_button_create(editor);
-    lv_obj_set_pos(send, 376, 156);
-    lv_obj_set_size(send, 80, 48);
-    lv_obj_set_style_bg_color(send, lv_color_hex(0x675542), 0);
-    lv_obj_add_event_cb(send, send_click, LV_EVENT_CLICKED, NULL);
-    lv_obj_t *send_label = lv_label_create(send);
-    lv_label_set_text(send_label, "Send");
-    lv_obj_center(send_label);
-    lv_obj_add_flag(editor, LV_OBJ_FLAG_HIDDEN);
-    keyboard = coco_keyboard_create(root, input);
-    lv_obj_add_event_cb(keyboard, keyboard_event, LV_EVENT_READY, NULL);
-    lv_obj_add_event_cb(keyboard, keyboard_event, LV_EVENT_CANCEL, NULL);
-    lv_obj_add_flag(keyboard, LV_OBJ_FLAG_HIDDEN);
-    waiting_face_timer = lv_timer_create(show_waiting_face, 250, NULL);
-    if (waiting_face_timer) lv_timer_pause(waiting_face_timer);
+    coco_ui_create(root, speech_area_event, text_input_event, reset_saved_key);
+    screen_ready = true;
     bsp_display_unlock();
-    ESP_LOGI(TAG, "Coco LCD controls ready");
+    ESP_LOGI(TAG, "Character UI ready: settings, History and microphone");
+    return true;
 }
 
 _Static_assert(BSP_AUDIO_DEFAULT_SAMPLE_RATE == SAMPLE_RATE * 2 &&
@@ -275,7 +199,7 @@ static void wifi_event(void *arg, esp_event_base_t base, int32_t event, void *da
     }
 }
 
-static void start_wifi(void)
+static void start_wifi(const app_config_wifi_t *credentials)
 {
     ESP_ERROR_CHECK(nvs_flash_init());
     wifi_state = xEventGroupCreate();
@@ -288,11 +212,14 @@ static void start_wifi(void)
     ESP_ERROR_CHECK(esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, wifi_event, NULL));
     ESP_ERROR_CHECK(esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, wifi_event, NULL));
     wifi_config_t config = {0};
-    memcpy(config.sta.ssid, CONFIG_COCO_WIFI_SSID, strlen(CONFIG_COCO_WIFI_SSID));
-    memcpy(config.sta.password, CONFIG_COCO_WIFI_PASSWORD, strlen(CONFIG_COCO_WIFI_PASSWORD));
+    memcpy(config.sta.ssid, credentials->ssid, strlen(credentials->ssid));
+    memcpy(config.sta.password, credentials->password, strlen(credentials->password));
     ESP_ERROR_CHECK(esp_wifi_set_storage(WIFI_STORAGE_RAM));
     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
     ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &config));
+    mbedtls_platform_zeroize(&config, sizeof(config));
+    esp_sntp_config_t time_config = ESP_NETIF_SNTP_DEFAULT_CONFIG("pool.ntp.org");
+    ESP_ERROR_CHECK(esp_netif_sntp_init(&time_config));
     ESP_ERROR_CHECK(esp_wifi_start());
 }
 
@@ -317,90 +244,22 @@ static size_t capture(esp_codec_dev_handle_t microphone, int16_t *recording, boo
     return count;
 }
 
-static bool play_reply(esp_http_client_handle_t http, esp_codec_dev_handle_t speaker, int length)
+static void play_reply(coco_openai_reply_t *reply, esp_codec_dev_handle_t speaker);
+static void text_task(void *speaker_context)
 {
-    int16_t samples[CHUNK_SAMPLES];
-    while (length > 0) {
-        int bytes = length < (int)sizeof(samples) ? length : (int)sizeof(samples);
-        if (esp_http_client_read_response(http, (char *)samples, bytes) != bytes) {
-            return false;
-        }
-        for (int i = 0; i < bytes / 2; ++i) {
-            for (int j = 0; j < 4; ++j) {
-                codec_frames[i * 4 + j] = samples[i];
-            }
-        }
-        if (esp_codec_dev_write(speaker, codec_frames, bytes * 4) != ESP_CODEC_DEV_OK) {
-            return false;
-        }
-        length -= bytes;
-    }
-    return true;
-}
-
-typedef struct {
-    char expression[MOCHI_EXPRESSION_SIZE];
-    bool host_playback;
-} reply_headers_t;
-
-static esp_err_t read_reply_headers(esp_http_client_event_t *event)
-{
-    if (event->event_id != HTTP_EVENT_ON_HEADER || !event->header_key || !event->header_value) {
-        return ESP_OK;
-    }
-    reply_headers_t *headers = event->user_data;
-    if (!strcasecmp(event->header_key, "X-Coco-Expression") &&
-        strlen(event->header_value) < sizeof(headers->expression) && mochi_has_expression(event->header_value)) {
-        strcpy(headers->expression, event->header_value);
-    }
-#if CONFIG_COCO_SIM_CONSOLE
-    if (!strcasecmp(event->header_key, "X-Coco-Playback") && !strcmp(event->header_value, "host")) {
-        headers->host_playback = true;
-    }
-#endif
-    return ESP_OK;
-}
-
-static void text_task(void *unused)
-{
-    (void)unused;
-    const char *voice_url = CONFIG_COCO_SERVER_URL;
-    size_t url_length = strlen(voice_url);
-    char url[sizeof(CONFIG_COCO_SERVER_URL)];
-    if (url_length < 6 || strcmp(voice_url + url_length - 6, "/voice")) {
-        ESP_LOGE(TAG, "Coco requires a gateway URL ending in /voice");
-        vTaskDelete(NULL);
-        return;
-    }
-    snprintf(url, sizeof(url), "%.*s/text", (int)url_length - 6, voice_url);
+    esp_codec_dev_handle_t speaker = speaker_context;
     static text_request_t request;
-    static char reply[8193];
     while (xQueueReceive(text_requests, &request, portMAX_DELAY) == pdPASS) {
-        const char *input = request.text;
-        size_t used = strlen(input);
-        reply_headers_t headers = { .expression = "complete" };
-        esp_http_client_config_t config = { .url = url, .method = HTTP_METHOD_POST,
-                                           .event_handler = read_reply_headers, .user_data = &headers,
-                                           .timeout_ms = 65000, .disable_auto_redirect = true };
-        esp_http_client_handle_t http = esp_http_client_init(&config);
-        if (http) {
-            esp_err_t err = esp_http_client_set_header(http, "Authorization", "Bearer " CONFIG_COCO_DEVICE_TOKEN);
-            if (err == ESP_OK) err = esp_http_client_set_header(http, "X-Coco-Conversation", conversation_id);
-            if (err == ESP_OK) err = esp_http_client_set_header(http, "Content-Type", "text/plain; charset=utf-8");
-            if (err == ESP_OK) err = esp_http_client_open(http, used);
-            if (err == ESP_OK && esp_http_client_write(http, input, used) == used) {
-                show_face("thinking", NULL);
-                int64_t length = esp_http_client_fetch_headers(http);
-                int status = esp_http_client_get_status_code(http);
-                if (status == 200 && length > 0 && length < sizeof(reply) &&
-                    esp_http_client_read_response(http, reply, (int)length) == length) {
-                    reply[length] = 0;
-                    show_face(headers.expression, reply);
-                    printf("\nCoco: %s\n", reply);
-                } else { show_face("error", "답변을 받지 못했어요."); ESP_LOGE(TAG, "Text reply failed (HTTP %d)", status); }
-            } else { show_face("error", "메시지를 보내지 못했어요."); ESP_LOGE(TAG, "Text upload to gateway failed"); }
-            esp_http_client_cleanup(http);
-        } else show_face("error", "메시지를 보내지 못했어요.");
+        show_face("thinking", NULL);
+        coco_openai_reply_t reply = {0};
+        esp_err_t err = coco_openai_request(request.text, NULL, 0, &reply);
+        if (err == ESP_OK) {
+            play_reply(&reply, speaker);
+        } else {
+            ESP_LOGE(TAG, "OpenAI text failed: %s", esp_err_to_name(err));
+            show_request_error(&reply, request.text);
+        }
+        coco_openai_reply_free(&reply);
         ready_for_input();
     }
     vTaskDelete(NULL);
@@ -436,95 +295,106 @@ static void console_text_task(void *unused)
 }
 #endif
 
+static void play_reply(coco_openai_reply_t *reply, esp_codec_dev_handle_t speaker)
+{
+    static int16_t playback_frames[CHUNK_SAMPLES * 4];
+        if (!reply->pcm_bytes) {
+            show_openai_reply("complete", reply);
+            if (reply->error[0]) show_request_error(reply, reply->question);
+            ESP_LOGW(TAG, "Voice reply displayed without speech playback");
+            return;
+        }
+        show_openai_reply("speaking", reply);
+        size_t offset = 0;
+        UBaseType_t previous_priority = uxTaskPriorityGet(NULL);
+        vTaskPrioritySet(NULL, 8); // LVGL runs at 6: keep the I2S queue fed first.
+        int current_volume = -1;
+        while (offset < reply->pcm_bytes) {
+            int wanted_volume = coco_ui_volume();
+            if (current_volume != wanted_volume) {
+                esp_codec_dev_set_out_vol(speaker, wanted_volume);
+                current_volume = wanted_volume;
+            }
+            size_t bytes = reply->pcm_bytes - offset;
+            if (bytes > CHUNK_SAMPLES * 2) bytes = CHUNK_SAMPLES * 2;
+            size_t next_offset = offset + bytes < reply->pcm_bytes ? offset + bytes : offset + bytes - 2;
+            int16_t next = (int16_t)(reply->pcm[next_offset] | (uint16_t)reply->pcm[next_offset+1] << 8);
+            coco_pcm_expand(reply->pcm + offset, bytes / 2, next, playback_frames);
+            if (esp_codec_dev_write(speaker, playback_frames, bytes * 4) != ESP_CODEC_DEV_OK) {
+                ESP_LOGE(TAG, "Audio playback interrupted");
+                snprintf(reply->error, sizeof(reply->error), "Speaker playback failed: I2S output interrupted");
+                show_request_error(reply, reply->question);
+                break;
+            }
+            offset += bytes;
+        }
+        vTaskDelay(pdMS_TO_TICKS(60)); // Drain queued I2S audio before returning to ready.
+        vTaskPrioritySet(NULL, previous_priority);
+        if (offset == reply->pcm_bytes) {
+            show_openai_reply("complete", reply);
+            ESP_LOGI(TAG, "Voice playback complete");
+        }
+}
+
 static void request_reply(int16_t *recording, size_t count, esp_codec_dev_handle_t speaker)
 {
-    reply_headers_t headers = { .expression = "speaking" };
-    const esp_http_client_config_t config = {
-        .url = CONFIG_COCO_SERVER_URL,
-        .method = HTTP_METHOD_POST,
-        .timeout_ms = 65000,
-        .event_handler = read_reply_headers,
-        .user_data = &headers,
-        .disable_auto_redirect = true,
-    };
-    esp_http_client_handle_t http = esp_http_client_init(&config);
-    if (!http) {
-        ESP_LOGE(TAG, "Could not initialize gateway connection");
-        show_face("error", "음성을 보내지 못했어요.");
-        return;
-    }
-    int bytes = count * sizeof(*recording);
-    esp_err_t err = esp_http_client_set_header(http, "Authorization", "Bearer " CONFIG_COCO_DEVICE_TOKEN);
-    if (err == ESP_OK) {
-        err = esp_http_client_set_header(http, "X-Coco-Conversation", conversation_id);
-    }
-    if (err == ESP_OK) {
-        err = esp_http_client_set_header(http, "Content-Type", "application/octet-stream");
-    }
-    if (err == ESP_OK) {
-        err = esp_http_client_open(http, bytes);
-    }
-    int sent = 0;
-    while (err == ESP_OK && sent < bytes) {
-        int written = esp_http_client_write(http, (char *)recording + sent, bytes - sent);
-        if (written <= 0) {
-            err = ESP_FAIL;
-            break;
-        }
-        sent += written;
-    }
-    if (err == ESP_OK) {
-        show_face("thinking", NULL);
-        int64_t length = esp_http_client_fetch_headers(http);
-        int status = esp_http_client_get_status_code(http);
-        bool valid_length = headers.host_playback ? length == 1 :
-                            length > 0 && length <= SAMPLE_RATE * 2 * 60 && length % 2 == 0;
-        if (status == 200 && valid_length) {
-            ESP_LOGI(TAG, "Playing AI-generated voice");
-            if (answer_label && bsp_display_lock(-1)) {
-                show_face_status_locked(headers.expression, NULL, "답변 재생 중");
-                bsp_display_unlock();
-            }
-            bool played;
-            if (headers.host_playback) {
-                char completion;
-                played = esp_http_client_read_response(http, &completion, 1) == 1 && completion == '1';
-            } else {
-                played = play_reply(http, speaker, (int)length);
-            }
-            if (!played) {
-                ESP_LOGE(TAG, "Audio playback interrupted");
-                show_face("error", "음성 재생이 중단됐어요.");
-            } else {
-                ESP_LOGI(TAG, "Voice playback complete");
-                if (!strcmp(headers.expression, "speaking")) show_face("complete", NULL);
-                else if (voice_hint && bsp_display_lock(-1)) {
-                    lv_label_set_text(voice_hint, "누르고 말하기");
-                    bsp_display_unlock();
-                }
-            }
-        } else {
-            ESP_LOGE(TAG, "Invalid gateway response (HTTP %d)", status);
-            show_face("error", status == 422 ? "마이크에서 음성을 받지 못했어요." : "음성 답변을 받지 못했어요.");
-        }
+    show_face("thinking", NULL);
+    coco_openai_reply_t reply = {0};
+    esp_err_t err = coco_openai_request(NULL, recording, count, &reply);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "OpenAI voice failed: %s", esp_err_to_name(err));
+        show_request_error(&reply, "Voice question (transcription failed)");
     } else {
-        ESP_LOGE(TAG, "Gateway upload failed: %s", esp_err_to_name(err));
-        show_face("error", "음성을 보내지 못했어요.");
+        play_reply(&reply, speaker);
     }
-    esp_http_client_cleanup(http);
+    coco_openai_reply_free(&reply);
 }
 
 void app_main(void)
 {
+    coco_openai_init();
+    iris_ota_support_start();
+    esp_err_t settings_err = coco_settings_init();
     text_requests = xQueueCreate(1, sizeof(text_request_t));
     ESP_ERROR_CHECK(text_requests ? ESP_OK : ESP_ERR_NO_MEM);
-    start_screen();
-    if (!CONFIG_COCO_WIFI_SSID[0] || !CONFIG_COCO_DEVICE_TOKEN[0] ||
+    ESP_ERROR_CHECK(start_screen() ? ESP_OK : ESP_FAIL);
+    ESP_ERROR_CHECK(esp_iris_rpc_register(0xc0c0, 1, text_input_rpc, NULL));
+    ESP_ERROR_CHECK(esp_iris_rpc_register(0xc0c0, 2, voice_input_rpc, NULL));
+    ESP_ERROR_CHECK(coco_settings_rpc_start());
+    bool key_present = false;
+    if (settings_err == ESP_OK) settings_err = coco_settings_key_present(&key_present);
+    if (settings_err != ESP_OK || !key_present) {
+        if (settings_err != ESP_OK) ESP_LOGE(TAG, "API key storage unavailable: %s", esp_err_to_name(settings_err));
+        if (bsp_display_lock(-1)) {
+            coco_ui_setup_notice("Set your API key via USB on a PC.\nSave it, then restart Coco.");
+            bsp_display_unlock();
+        }
+        // Setup-only startup is healthy: display and USB work without Wi-Fi/key.
+        ESP_ERROR_CHECK(esp_iris_mark_healthy());
+        ESP_LOGI(TAG, "USB setup ready: no API key, application marked healthy");
+        for (;;) vTaskDelay(pdMS_TO_TICKS(1000));
+    }
+    app_config_wifi_t credentials = {0};
+    esp_err_t credentials_err = ESP_OK;
+    if (CONFIG_COCO_WIFI_SSID[0] &&
+        strlen(CONFIG_COCO_WIFI_SSID) < sizeof(credentials.ssid) &&
+        strlen(CONFIG_COCO_WIFI_PASSWORD) < sizeof(credentials.password)) {
+        memcpy(credentials.ssid, CONFIG_COCO_WIFI_SSID, strlen(CONFIG_COCO_WIFI_SSID));
+        memcpy(credentials.password, CONFIG_COCO_WIFI_PASSWORD, strlen(CONFIG_COCO_WIFI_PASSWORD));
+    } else {
+        credentials_err = app_config_load_wifi(&credentials);
+    }
+    if (credentials_err != ESP_OK ||
         strlen(CONFIG_COCO_WIFI_SSID) > sizeof(((wifi_config_t *)0)->sta.ssid) ||
         strlen(CONFIG_COCO_WIFI_PASSWORD) > sizeof(((wifi_config_t *)0)->sta.password)) {
-        ESP_LOGE(TAG, "Set valid Wi-Fi credentials and a device token in menuconfig");
-        show_face("error", "Wi-Fi와 기기 설정을 확인하세요.");
-        return;
+        mbedtls_platform_zeroize(&credentials, sizeof(credentials));
+        ESP_LOGE(TAG, "Set valid Wi-Fi credentials in Vibe Mode");
+        if (bsp_display_lock(-1)) {
+            coco_ui_setup_notice("Configure Wi-Fi in Vibe Mode.\nSet your API key via USB.");
+            bsp_display_unlock();
+        }
+        ESP_ERROR_CHECK(esp_iris_mark_healthy());
+        for (;;) vTaskDelay(pdMS_TO_TICKS(1000));
     }
     int16_t *recording = heap_caps_malloc(MAX_SAMPLES * sizeof(*recording), MALLOC_CAP_SPIRAM);
     esp_codec_dev_handle_t microphone = bsp_audio_codec_microphone_init();
@@ -542,22 +412,20 @@ void app_main(void)
     ESP_ERROR_CHECK(esp_codec_dev_open(microphone, &format));
     ESP_ERROR_CHECK(esp_codec_dev_open(speaker, &format));
     ESP_ERROR_CHECK(esp_codec_dev_set_in_gain(microphone, 30.0f));
-    ESP_ERROR_CHECK(esp_codec_dev_set_out_vol(speaker, 50));
+    ESP_ERROR_CHECK(esp_codec_dev_set_out_vol(speaker, coco_ui_volume()));
     gpio_config_t button = {
         .pin_bit_mask = 1ULL << BSP_BUTTON_AI_GPIO,
         .mode = GPIO_MODE_INPUT,
         .pull_up_en = GPIO_PULLUP_ENABLE,
     };
     ESP_ERROR_CHECK(gpio_config(&button));
-    start_wifi();
-    xEventGroupWaitBits(wifi_state, WIFI_READY, pdFALSE, pdTRUE, portMAX_DELAY);
-    uint32_t random_id[4];
-    esp_fill_random(random_id, sizeof(random_id));
-    snprintf(conversation_id, sizeof(conversation_id),
-             "%08" PRIx32 "%08" PRIx32 "%08" PRIx32 "%08" PRIx32,
-             random_id[0], random_id[1], random_id[2], random_id[3]);
-    ESP_ERROR_CHECK(xTaskCreate(text_task, "coco_text", 6144, NULL, 4, NULL) == pdPASS ?
+    start_wifi(&credentials);
+    mbedtls_platform_zeroize(&credentials, sizeof(credentials));
+    ESP_ERROR_CHECK(xTaskCreate(text_task, "coco_text", 12288, speaker, 4, NULL) == pdPASS ?
                     ESP_OK : ESP_ERR_NO_MEM);
+    // Accept only after display, audio, network driver and worker startup succeed.
+    ESP_ERROR_CHECK(esp_iris_mark_healthy());
+    xEventGroupWaitBits(wifi_state, WIFI_READY, pdFALSE, pdTRUE, portMAX_DELAY);
 #if CONFIG_COCO_SIM_CONSOLE
     if (xTaskCreate(console_text_task, "coco_uart", 4096, NULL, 4, NULL) != pdPASS) {
         ESP_LOGE(TAG, "Could not start simulator text console");
@@ -579,7 +447,7 @@ void app_main(void)
             ESP_ERROR_CHECK(esp_codec_dev_read(microphone, codec_frames, sizeof(codec_frames)));
         }
         if (!(xEventGroupGetBits(wifi_state) & WIFI_READY)) {
-            show_face("error", "Wi-Fi 연결을 확인하세요.");
+            show_face("error", "Check your Wi-Fi connection.");
             ready_for_input();
             continue;
         }
@@ -594,7 +462,7 @@ void app_main(void)
             ESP_LOGI(TAG, "Waiting for Coco");
             if (previous != TURN_RELEASED) show_face("focus", NULL);
             request_reply(recording, count, speaker);
-        } else show_face("idle", "조금 더 길게 누르고 말해 주세요.");
+        } else show_face("idle", "Hold a little longer and speak.");
         ready_for_input();
     }
 }
