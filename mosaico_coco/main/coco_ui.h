@@ -14,3 +14,5 @@ void coco_ui_reply(const coco_openai_reply_t *reply);
 void coco_ui_show_history(void);
 void coco_ui_failure(const char *question, const char *answer, const char *reason);
 int coco_ui_volume(void);
+bool coco_ui_chat_open(void);
+void coco_ui_chat_status(const char *message);

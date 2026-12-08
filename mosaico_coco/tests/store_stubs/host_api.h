@@ -21,6 +21,8 @@ typedef void *SemaphoreHandle_t;
 typedef void *TaskHandle_t;
 static unsigned char disk[20000];
 static size_t disk_bytes;
+static bool voice_saved;
+static uint8_t disk_voice;
 static int notifications;
 static void *heap_caps_calloc(size_t n,size_t s,int flags) {(void)flags;return calloc(n,s);}
 static void *heap_caps_malloc(size_t n,int flags) {(void)flags;return malloc(n);}
@@ -35,4 +37,6 @@ static int nvs_flash_init_partition(const char *p) {(void)p;return 0;}
 static int nvs_open_from_partition(const char *p,const char *n,int mode,nvs_handle_t *h) {(void)p;(void)n;(void)mode;*h=1;return 0;}
 static int nvs_get_blob(int h,const char *k,void *out,size_t *n) {(void)h;(void)k;if(!disk_bytes)return 2;if(*n<disk_bytes)return 3;memcpy(out,disk,disk_bytes);*n=disk_bytes;return 0;}
 static int nvs_set_blob(int h,const char *k,const void *in,size_t n) {(void)h;(void)k;memcpy(disk,in,n);disk_bytes=n;return 0;}
+static int nvs_get_u8(int h,const char *k,uint8_t *out) {(void)h;(void)k;if(!voice_saved)return 2;*out=disk_voice;return 0;}
+static int nvs_set_u8(int h,const char *k,uint8_t value) {(void)h;(void)k;disk_voice=value;voice_saved=true;return 0;}
 static int nvs_commit(int h) {(void)h;return 0;}

@@ -18,6 +18,13 @@ extern const lv_font_t coco_hangul_font;
 #include "esp_event.h"
 #include "esp_heap_caps.h"
 #include "coco_openai.h"
+#include "coco_chat.h"
+#include "coco_city.h"
+#include "coco_store.h"
+#include "sdkconfig.h"
+#if CONFIG_COCO_SIM_CONSOLE
+#include "esp_http_client.h"
+#endif
 #include "coco_settings.h"
 #include "coco_settings_rpc.h"
 #include "esp_iris.h"
@@ -46,8 +53,9 @@ static QueueHandle_t text_requests;
 enum { TURN_OFFLINE, TURN_IDLE, TURN_EDITING, TURN_TOUCH, TURN_RELEASED, TURN_BUTTON, TURN_REQUEST };
 static atomic_int turn = TURN_OFFLINE;
 static atomic_bool key_removed;
+static atomic_bool voice_chat;
 static int editing_origin = TURN_IDLE;
-typedef struct { char text[1025]; } text_request_t;
+typedef struct { char text[COCO_CHAT_TEXT_BYTES + 1]; bool telegram; } text_request_t;
 static bool screen_ready;
 static bool change_turn(int from, int to)
 {
@@ -97,6 +105,10 @@ static void speech_area_event(lv_event_t *event)
 {
     lv_event_code_t code = lv_event_get_code(event);
     if (code == LV_EVENT_PRESSED && change_turn(TURN_IDLE, TURN_TOUCH)) {
+        atomic_store(&voice_chat, coco_ui_chat_open());
+#if CONFIG_COCO_SIM_CONSOLE
+        ESP_LOGI(TAG, "Mochi input: busy");
+#endif
         coco_ui_state("listening", NULL);
     } else if ((code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST) && change_turn(TURN_TOUCH, TURN_RELEASED)) {
         coco_ui_state("focus", NULL);
@@ -123,6 +135,7 @@ static esp_err_t voice_input_rpc(const esp_iris_rpc_request_t *request, uint8_t 
     (void)response; (void)capacity; (void)context;
     if (request->payload_size) return ESP_ERR_INVALID_ARG;
     if (!change_turn(TURN_IDLE, TURN_TOUCH)) return ESP_ERR_INVALID_STATE;
+    atomic_store(&voice_chat, false);
     show_face("listening", NULL); *size = 0; return ESP_OK;
 }
 static bool text_input_event(const char *text)
@@ -139,8 +152,9 @@ static bool text_input_event(const char *text)
     }
     if (strlen(text) >= sizeof(((text_request_t *)0)->text) || editing_origin == TURN_OFFLINE ||
         !wifi_state || !(xEventGroupGetBits(wifi_state) & WIFI_READY)) return false;
+    if (coco_ui_chat_open() && !coco_chat_is_configured()) return false;
     if (!change_turn(TURN_EDITING, TURN_REQUEST)) return false;
-    text_request_t message = {0}; strcpy(message.text, text);
+    text_request_t message = {.telegram = coco_ui_chat_open()}; strcpy(message.text, text);
     if (xQueueSend(text_requests, &message, 0) != pdPASS) {
         atomic_store(&turn, TURN_EDITING); return false;
     }
@@ -159,10 +173,16 @@ static esp_err_t reset_saved_key(void)
 static bool start_screen(void)
 {
     bsp_display_config_t display = BSP_DISPLAY_DEFAULT_CONFIG();
+#if CONFIG_COCO_SIM_CONSOLE
+    // The Windows simulator BSP accepts one eight-line LCD DMA transfer at a time.
+    display.tear_avoid_mode = ESP_LV_ADAPTER_TEAR_AVOID_MODE_NONE;
+    display.buffer_height = 8;
+#else
     // Render a complete dirty region before TE-synchronized submission. The LCD
     // SPI driver splits large transfers to the bus's 8-line DMA transaction size.
     display.tear_avoid_mode = ESP_LV_ADAPTER_TEAR_AVOID_MODE_TE_SYNC;
     display.buffer_height = BSP_LCD_V_RES;
+#endif
     if (!bsp_display_start_with_config(&display) || !bsp_display_lock(-1)) return false;
     bsp_board_variant_t variant;
     ESP_ERROR_CHECK(bsp_board_variant_get(&variant));
@@ -171,7 +191,9 @@ static bool start_screen(void)
     // The BSP defaults to weakest drive at 40 MHz; use margin for dynamic redraws.
     for (size_t i=0; i<sizeof(lcd_pins)/sizeof(lcd_pins[0]); ++i)
         ESP_ERROR_CHECK(gpio_set_drive_capability(lcd_pins[i], GPIO_DRIVE_CAP_2));
+#if !CONFIG_COCO_SIM_CONSOLE
     ESP_LOGI(TAG, "LCD TE sync, 480-line render buffer, QSPI drive 2 (40 MHz)");
+#endif
     lv_obj_t *root = lv_screen_active();
     lv_obj_remove_flag(root, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_set_style_bg_color(root, lv_color_black(), 0);
@@ -244,12 +266,84 @@ static size_t capture(esp_codec_dev_handle_t microphone, int16_t *recording, boo
     return count;
 }
 
+#if CONFIG_COCO_SIM_CONSOLE
+static size_t simulator_microphone(int16_t *recording)
+{
+    const esp_http_client_config_t config = {
+        .url = "http://10.0.2.2:8789/sim/microphone", .timeout_ms = 2500,
+        .disable_auto_redirect = true, .buffer_size = 4096,
+    };
+    esp_http_client_handle_t http = esp_http_client_init(&config);
+    if (!http) return 0;
+    size_t count = 0;
+    if (esp_http_client_set_header(http, "X-Coco-Sim-PCM", "1") == ESP_OK &&
+        esp_http_client_open(http, 0) == ESP_OK) {
+        int64_t length = esp_http_client_fetch_headers(http);
+        if (esp_http_client_get_status_code(http) == 200 && length >= MIN_SAMPLES * 2 &&
+            length <= MAX_SAMPLES * 2 && length % 2 == 0) {
+            char *buffer = heap_caps_malloc(length, MALLOC_CAP_SPIRAM);
+            if (buffer) {
+                if (esp_http_client_read_response(http, buffer, length) == length) {
+                    memcpy(recording, buffer, length);
+                    count = length / 2;
+                }
+                free(buffer);
+            }
+        }
+    }
+    esp_http_client_cleanup(http);
+    return count;
+}
+#endif
+
 static void play_reply(coco_openai_reply_t *reply, esp_codec_dev_handle_t speaker);
+static void chat_result(esp_err_t result, const char *failure)
+{
+    if (bsp_display_lock(-1)) {
+        coco_ui_chat_status(result == ESP_OK ? "Sent to Telegram" : failure);
+        bsp_display_unlock();
+    }
+}
+
+static void send_chat_recording(const int16_t *recording, size_t count)
+{
+    if (!coco_chat_is_configured()) {
+        chat_result(ESP_ERR_INVALID_STATE, "Telegram is not configured.");
+        return;
+    }
+    bool audible = false;
+    for (size_t i = 0; i < count; ++i) {
+        if (recording[i] > 48 || recording[i] < -48) {
+            audible = true;
+            break;
+        }
+    }
+    if (!audible) {
+        ESP_LOGW(TAG, "Telegram recording: no audible microphone samples");
+        chat_result(ESP_ERR_INVALID_RESPONSE, "No speech detected. Check the microphone and try again.");
+        return;
+    }
+    char *transcript = NULL;
+    esp_err_t err = coco_openai_telegram_voice(recording, count, &transcript);
+    if (err == ESP_OK) {
+        chat_result(coco_chat_send(transcript), "Telegram delivery could not be confirmed.");
+    } else {
+        chat_result(err, "Could not transcribe or prepare the voice message. Try again.");
+    }
+    cJSON_free(transcript);
+}
+
 static void text_task(void *speaker_context)
 {
     esp_codec_dev_handle_t speaker = speaker_context;
     static text_request_t request;
     while (xQueueReceive(text_requests, &request, portMAX_DELAY) == pdPASS) {
+        if (request.telegram) {
+            esp_err_t err = coco_chat_send(request.text);
+            chat_result(err, "Telegram delivery could not be confirmed.");
+            ready_for_input();
+            continue;
+        }
         show_face("thinking", NULL);
         coco_openai_reply_t reply = {0};
         esp_err_t err = coco_openai_request(request.text, NULL, 0, &reply);
@@ -358,6 +452,9 @@ void app_main(void)
     text_requests = xQueueCreate(1, sizeof(text_request_t));
     ESP_ERROR_CHECK(text_requests ? ESP_OK : ESP_ERR_NO_MEM);
     ESP_ERROR_CHECK(start_screen() ? ESP_OK : ESP_FAIL);
+#if !CONFIG_COCO_SIM_CONSOLE
+    coco_city_init();
+#endif
     ESP_ERROR_CHECK(esp_iris_rpc_register(0xc0c0, 1, text_input_rpc, NULL));
     ESP_ERROR_CHECK(esp_iris_rpc_register(0xc0c0, 2, voice_input_rpc, NULL));
     ESP_ERROR_CHECK(coco_settings_rpc_start());
@@ -427,6 +524,12 @@ void app_main(void)
     ESP_ERROR_CHECK(esp_iris_mark_healthy());
     xEventGroupWaitBits(wifi_state, WIFI_READY, pdFALSE, pdTRUE, portMAX_DELAY);
 #if CONFIG_COCO_SIM_CONSOLE
+    coco_city_init();
+    coco_store_load_voice_language();
+#endif
+    coco_city_conditions_start();
+    coco_chat_start();
+#if CONFIG_COCO_SIM_CONSOLE
     if (xTaskCreate(console_text_task, "coco_uart", 4096, NULL, 4, NULL) != pdPASS) {
         ESP_LOGE(TAG, "Could not start simulator text console");
     }
@@ -452,17 +555,28 @@ void app_main(void)
             continue;
         }
         if (state == TURN_BUTTON) {
+            atomic_store(&voice_chat, coco_ui_chat_open());
             ESP_LOGI(TAG, "Mochi input: busy");
             show_face("listening", NULL);
         }
         ESP_LOGI(TAG, "Recording (up to 8 seconds)");
         size_t count = capture(microphone, recording, state != TURN_BUTTON);
+#if CONFIG_COCO_SIM_CONSOLE
+        size_t staged = simulator_microphone(recording);
+        if (staged) count = staged;
+        ESP_LOGI(TAG, "Simulator audio: %u PC microphone samples", (unsigned)staged);
+#endif
         if (count >= MIN_SAMPLES) {
             int previous = atomic_exchange(&turn, TURN_REQUEST);
             ESP_LOGI(TAG, "Waiting for Coco");
             if (previous != TURN_RELEASED) show_face("focus", NULL);
-            request_reply(recording, count, speaker);
-        } else show_face("idle", "Hold a little longer and speak.");
+            if (atomic_load(&voice_chat)) send_chat_recording(recording, count);
+            else request_reply(recording, count, speaker);
+        } else if (atomic_load(&voice_chat)) {
+            chat_result(ESP_ERR_INVALID_SIZE, "Hold a little longer and speak.");
+        } else {
+            show_face("idle", "Hold a little longer and speak.");
+        }
         ready_for_input();
     }
 }

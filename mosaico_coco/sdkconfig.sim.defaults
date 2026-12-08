@@ -1,4 +1,8 @@
-CONFIG_COCO_WIFI_SSID="MocoSim"
-CONFIG_COCO_WIFI_PASSWORD="moco-sim-wifi"
-CONFIG_COCO_SERVER_URL="http://10.0.2.2:8787/voice"
-CONFIG_COCO_DEVICE_TOKEN="moco-sim-test-token"
+CONFIG_COCO_SIM_CONSOLE=y
+# Keep certificate verification on, using software cryptography on the simulator.
+# CONFIG_MBEDTLS_HARDWARE_ECC is not set
+# CONFIG_MBEDTLS_HARDWARE_ECDSA_VERIFY is not set
+# CONFIG_MBEDTLS_HARDWARE_ECDSA_SIGN is not set
+# CONFIG_MBEDTLS_HARDWARE_MPI is not set
+# CONFIG_MBEDTLS_HARDWARE_SHA is not set
+# CONFIG_MBEDTLS_HARDWARE_AES is not set

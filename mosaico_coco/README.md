@@ -52,6 +52,29 @@ python vibe-workspace/mosaico.py iris rpc 0xc0c0 1 --payload "Reply only with OK
 
 Development Iris RPC `0xc0c0/1` queues a UTF-8 text question. The answer is spoken and recorded in History. RPC `0xc0c0/2` records eight seconds through the normal microphone path and plays the OpenAI voice response.
 
-Legacy `server.mjs`, `text.html`, and gateway tools are reference material for the earlier PC relay approach; the current device firmware does not use them. `tools/run-native-esp32sim.ps1` runs the current System Update bundle in the native Windows Mosaico simulator. `-Check` captures the boot screen and exits. Validate Wi-Fi and the physical microphone and speaker on real hardware.
+Legacy `server.mjs`, `text.html`, and gateway tools are reference material for the earlier PC relay approach. `tools/run-native-esp32sim.ps1` boots the checked-in System Update bundle in the native Windows Mosaico simulator at `http://127.0.0.1:8800/run.html`. On this PC it uses the existing native simulator binary, bootloader and web assets under `build/native-esp32sim` and the ROM from the ESP-IDF tools directory. It reads `OPENAI_API_KEY` (or `OPEN_API_KEY`) from the project’s `.env` and loads it into the simulated settings partition with the virtual Wi-Fi credentials. The launcher removes the temporary settings image after startup. `-Check` captures the boot screen and exits. Validate Wi-Fi and the physical microphone and speaker on real hardware.
+
+For OpenAI requests in native ESP32sim, use the simulator firmware profile. The simulator does not model the S31 ECC accelerator used during TLS by the device release. The simulator profile uses software cryptography and verifies server certificates with the same certificate bundle. Build it from the Coco directory with the ESP-IDF environment active, then start it with `-SimulatorFirmware`.
+
+```powershell
+$simBuild = 'build/native-esp32sim/firmware'
+idf.py -B $simBuild "-DSDKCONFIG=$simBuild/sdkconfig" '-DSDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.sim.defaults' build
+./tools/run-native-esp32sim.ps1 -Stop
+./tools/run-native-esp32sim.ps1 -SimulatorFirmware
+```
+
+For SDK dependencies stored outside `vibe-workspace/submodule`, pass `-DMOSAICO_UTILS_ROOT=<path>` and `-DMOSAICO_BSP_ROOT=<path>` to `idf.py`.
+
+### Telegram chat in native ESP32sim
+
+Add `TELEGRAM_COCO_BOT_TOKEN` and `TELEGRAM_CHAT_ID` to the project’s `.env`. The launcher provisions them into the simulated device’s `sysmeta` settings. The ID identifies the permitted private Telegram conversation and sender. The launcher still accepts `TELEGRAM_DADDY_ID` when `TELEGRAM_CHAT_ID` is absent. The firmware uses the bot API directly over HTTPS. The simulator’s loopback microphone service only supplies PC microphone audio to the guest.
+
+Set `TELEGRAM_CHAT_DISPLAY_NAME` to show a name on incoming messages, for example `Daddy` or `아빠`. The name must fit on one line and use at most 64 UTF-8 bytes. Coco displays `Telegram` when the setting is empty.
+
+Tap the paper-plane icon at the top left to open **Chat**. Outside that screen, the device polls every 60 seconds and shows an unread count above the icon. It polls immediately when opening Chat and every 30 seconds while it is open. Chat retains yesterday and today in Korea Standard Time, up to 8 KiB of UTF-8 message text and 64 entries. It removes expired entries when opening and during regular polling, then drops the oldest entries when either limit is reached. Typed messages are sent verbatim. Holding and releasing the microphone records and transcribes speech with OpenAI, then requests one function call to send the original transcript to the permitted conversation.
+
+Coco saves chat messages and the Telegram update position together in device NVS. Native ESP32sim mirrors this storage in its local Git-ignored build directory. A chat opens with its saved messages and fetches new updates immediately. Telegram only supplies pending updates, so messages that were already acknowledged without a saved copy cannot be recovered through the Bot API.
+
+Under **Settings → City**, use the same English/Korean keyboard to search for a city such as `New York` or `화성시`. Scroll the matching locations and select one to save the city and time zone. Coco uses the saved city for weather and for converting its UTC clock to the local date and time. A city named in the question takes priority. Chat timestamps continue to use Korea Standard Time. [City search data by Open-Meteo](https://open-meteo.com/en/docs/geocoding-api).
 
 The existing Speech API integration uses `gpt-4o-mini-tts`, whose documented retirement date is January 6, 2027. Migrate to the [recommended Realtime speech-synthesis path](https://developers.openai.com/api/docs/guides/text-to-speech) before that date.

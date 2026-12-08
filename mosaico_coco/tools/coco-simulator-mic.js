@@ -1,10 +1,13 @@
 (() => {
+  const pcmOnly = document.currentScript?.hasAttribute('data-pcm-only');
   const panelStatus = () => document.querySelector('#lcdstat');
   let serialTail = '';
   let ready = false;
   let held = false;
   let releasing = false;
   let capture;
+  let editing = false;
+  let settingsOpen = false;
 
   function simulatorGateway(path) {
     const url = new URL(path, location.href);
@@ -54,7 +57,7 @@
       const data = await new Blob(chunks).arrayBuffer();
       const audio = await context.decodeAudioData(data);
       const count = Math.min(192000, Math.floor(audio.duration * 24000));
-      if (count < 6000) throw new Error('조금 더 길게 누르고 말해 주세요.');
+      if (count < 6000) throw new Error('Hold a little longer and speak.');
       const offline = new OfflineAudioContext(1, count, 24000);
       const source = offline.createBufferSource();
       source.buffer = audio;
@@ -62,13 +65,18 @@
       source.start();
       const samples = (await offline.startRendering()).getChannelData(0);
       const pcm = new DataView(new ArrayBuffer(samples.length * 2));
+      let peak = 0;
       for (let i = 0; i < samples.length; ++i) {
-        pcm.setInt16(i * 2, Math.round(Math.max(-1, Math.min(1, samples[i])) * 32767), true);
+        const sample = Math.round(Math.max(-1, Math.min(1, samples[i])) * 32767);
+        peak = Math.max(peak, Math.abs(sample));
+        pcm.setInt16(i * 2, sample, true);
       }
+      if (peak <= 48) throw new Error('No speech detected. Check your Windows microphone input.');
       const result = await fetch(simulatorGateway('/sim/microphone'), { method: 'POST',
         headers: { 'Content-Type': 'application/octet-stream' }, body: pcm.buffer,
         signal: AbortSignal.timeout(2500) });
-      if (!result.ok) throw new Error('마이크 음성을 전달하지 못했어요.');
+      if (!result.ok) throw new Error('Could not send the microphone audio.');
+      if (pcmOnly) return;
       const ticket = (await result.text()).trim();
       if (/^[0-9a-f-]{36}$/.test(ticket)) {
         void monitorReply(ticket);
@@ -81,15 +89,14 @@
   async function startCapture(session) {
     let stream;
     try {
-      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: { ideal: 1 } } });
       if (session.released) {
         stream.getTracks().forEach(track => track.stop());
-        panelStatus().textContent = '마이크 준비됨. 화면 아래를 다시 누르고 말하세요.';
+        panelStatus().textContent = 'Microphone ready. Hold the microphone button and speak.';
         return;
       }
       const recorder = new MediaRecorder(stream);
       const chunks = [];
-      session.recorder = recorder;
       recorder.addEventListener('dataavailable', event => chunks.push(event.data));
       session.finished = new Promise(resolve => {
         recorder.addEventListener('stop', async () => {
@@ -106,21 +113,39 @@
         }, { once: true });
       });
       recorder.start();
-      session.timer = setTimeout(() => recorder.stop(), 7500);
-      panelStatus().textContent = 'PC 마이크 녹음 중';
+      session.recorder = recorder;
+      session.pressTouch?.();
+      session.timer = setTimeout(() => finishCapture(session, session.releaseTouch), 7500);
+      panelStatus().textContent = 'Recording from PC microphone';
     } catch (error) {
       stream?.getTracks().forEach(track => track.stop());
       console.warn('Coco microphone:', error.name);
       if (!navigator.mediaDevices) {
-        panelStatus().textContent = '이 브라우저에서 마이크를 사용할 수 없어요.';
+        panelStatus().textContent = 'Microphone is unavailable in this browser.';
       } else if (error.name === 'NotFoundError' || error.name === 'DevicesNotFoundError') {
-        panelStatus().textContent = '이 세션에 마이크 입력 장치가 없어요.';
+        panelStatus().textContent = 'No microphone is available in this session.';
       } else if (error.name === 'NotAllowedError' || error.name === 'SecurityError') {
-        panelStatus().textContent = '브라우저 마이크 권한을 허용한 뒤 다시 누르세요.';
+        panelStatus().textContent = 'Allow microphone access, then try again.';
       } else {
-        panelStatus().textContent = '마이크를 열지 못했어요. Windows 입력 장치를 확인하세요.';
+        panelStatus().textContent = 'Could not open the microphone. Check your Windows input device.';
       }
     }
+  }
+
+  function finishCapture(session, releaseTouch) {
+    if (session.released) return;
+    session.released = true;
+    if (!session.recorder) {
+      if (!pcmOnly) releaseTouch();
+      return;
+    }
+    clearTimeout(session.timer);
+    releasing = true;
+    if (session.recorder.state !== 'inactive') session.recorder.stop();
+    session.finished.finally(() => {
+      releaseTouch();
+      releasing = false;
+    });
   }
 
   window.cocoSimulatorMic = {
@@ -129,36 +154,40 @@
       for (const state of (serialTail + message.data).matchAll(/Mochi input: (ready|busy)\r?\n/g)) {
         ready = state[1] === 'ready';
       }
+      for (const state of (serialTail + message.data).matchAll(/Coco editor: (open|closed)\r?\n/g)) {
+        editing = state[1] === 'open';
+      }
+      for (const state of (serialTail + message.data).matchAll(/Coco settings: (open|closed)\r?\n/g)) {
+        settingsOpen = state[1] === 'open';
+      }
       serialTail = (serialTail + message.data).split('\n').at(-1).slice(-128);
     },
 
     touch(data, timing, send) {
-      if (releasing) return;
       const point = JSON.parse(data);
       if (point.down) {
-        if (!held && ready && point.y >= 240) {
-          capture = { released: false };
+        if (releasing || capture?.released) return;
+        const onMic = pcmOnly ? !editing && !settingsOpen && point.x >= 136 && point.x < 424 && point.y >= 398 && point.y < 466 : point.y >= 240;
+        if (!held && ready && onMic) {
+          capture = {
+            released: false,
+            pressTouch: pcmOnly ? () => send(data, timing) : undefined,
+            releaseTouch: () => send(JSON.stringify({ ...point, down: 0 })),
+          };
           document.querySelector('#audioBtn')?.click();
           startCapture(capture);
         }
         held = true;
+        if (pcmOnly && capture && !capture.recorder) return;
       } else {
         held = false;
         if (capture) {
           const session = capture;
           capture = undefined;
-          session.released = true;
-          if (session.recorder) {
-            clearTimeout(session.timer);
-            if (session.recorder.state !== 'inactive') session.recorder.stop();
-            releasing = true;
-            session.finished.finally(() => {
-              send(data, timing);
-              releasing = false;
-            });
-            return;
-          }
+          finishCapture(session, () => send(data, timing));
+          return;
         }
+        if (releasing) return;
       }
       send(data, timing);
     },

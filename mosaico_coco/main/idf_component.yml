@@ -1,7 +1,7 @@
 dependencies:
   idf: ">=6.2"
   esp_iris:
-    path: ../../vibe-workspace/submodule/esp-mosaico-utils/ESP-Iris/components/esp_iris
+    path: ${MOSAICO_UTILS_ROOT}/ESP-Iris/components/esp_iris
   espressif/cjson: "^1.7.19"
   esp-mosaico-bsp:
     path: ${MOSAICO_BSP_ROOT}/components/esp-mosaico-bsp

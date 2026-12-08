@@ -7,16 +7,24 @@ static void put32(unsigned char *out, uint32_t value)
     for (int i=0;i<4;++i) out[i]=(unsigned char)(value>>(i*8));
 }
 
-unsigned char *coco_openai_transcription_body(const char *model, const int16_t *pcm,
+unsigned char *coco_openai_transcription_body(const char *model, coco_voice_language_t language, const int16_t *pcm,
                                             size_t count, size_t *bytes)
 {
     if (!model || !*model || strpbrk(model,"\r\n\"") || !pcm || !count ||
-        count>COCO_MAX_AUDIO_SAMPLES || !bytes) return NULL;
+        count>COCO_MAX_AUDIO_SAMPLES || !bytes ||
+        (unsigned)language > COCO_VOICE_ENG) return NULL;
+    char hint[128] = "";
+    if (language != COCO_VOICE_AUTO) {
+        bool multi_language = !strcmp(model, "gpt-transcribe") || !strncmp(model, "gpt-transcribe-", 15);
+        snprintf(hint, sizeof(hint), "--" COCO_MULTIPART_BOUNDARY
+                 "\r\nContent-Disposition: form-data; name=\"%s\"\r\n\r\n%s\r\n",
+                 multi_language ? "languages[]" : "language", language == COCO_VOICE_KO ? "ko" : "en");
+    }
     char prefix[512];
     int size=snprintf(prefix,sizeof(prefix),
         "--" COCO_MULTIPART_BOUNDARY "\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\n%s\r\n"
-        "--" COCO_MULTIPART_BOUNDARY "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"recording.wav\"\r\n"
-        "Content-Type: audio/wav\r\n\r\n",model);
+        "%s--" COCO_MULTIPART_BOUNDARY "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"recording.wav\"\r\n"
+        "Content-Type: audio/wav\r\n\r\n",model,hint);
     const char suffix[]="\r\n--" COCO_MULTIPART_BOUNDARY "--\r\n";
     if(size<0 || (size_t)size>=sizeof(prefix)) return NULL;
     *bytes=(size_t)size+44+count*2+sizeof(suffix)-1;
@@ -44,7 +52,10 @@ char *coco_openai_build_response(const char *model,const char *text,const cJSON 
         "For weather, stock quotes, news or other time-sensitive facts, use web_search; never invent live facts. "
         "Use the location explicitly named by the user, otherwise the default location below. "
         "If the search cannot establish a current value, say so. Do not confuse a forecast with an observation. "
-        "Keep citations in the response. Current local time: %s. Default location: %s.",
+        "Keep citations in the response. For date, clock time or day of week, convert the current reference time "
+        "to the requested or default city's local time, including daylight saving time when applicable. "
+        "For an ambiguous city, ask which region or country the user means. "
+        "Current reference time: %s. Default location: %s.",
         local_time?local_time:"unknown",location?location:"unspecified; ask the user");
     if(n<0 || (size_t)n>=sizeof(instructions))return NULL;
     char *result=NULL;
