@@ -67,7 +67,7 @@ For SDK dependencies stored outside `vibe-workspace/submodule`, pass `-DMOSAICO_
 
 ### Telegram chat
 
-To configure a physical Mosaico, open **Set up Telegram chat** on [Coco USB Setup](https://growdai1y.github.io/coco-setup/). Save the bot token, chat ID and display names for both directions, then restart Coco. These settings are retained in `sysmeta` through normal Coco removal and reinstallation. See the [USB setup guide](setup/README.md).
+Telegram is optional and starts unconfigured on a fresh device. The Chat icon appears once a valid profile is saved and Coco has restarted. To configure a physical Mosaico, open **Set up Telegram chat** on [Coco USB Setup](https://growdai1y.github.io/coco-setup/). Save the bot token, chat ID and display names for both directions, then restart Coco. These settings are retained in `sysmeta` through normal Coco removal and reinstallation. See the [USB setup guide](setup/README.md).
 
 #### Native ESP32sim
 
@@ -75,7 +75,7 @@ Add `TELEGRAM_COCO_BOT_TOKEN` and `TELEGRAM_CHAT_ID` to the project’s `.env`. 
 
 Set `TELEGRAM_CHAT_DISPLAY_NAME` for incoming messages and `MOSAICO_CHAT_DISPLAY_NAME` for messages sent from Coco. Each name uses a single line of up to 64 UTF-8 bytes. The defaults are `Telegram` for incoming messages and `Coco` for outgoing messages.
 
-Tap the paper-plane icon at the top left to open **Chat**. Outside that screen, the device polls every 60 seconds and shows an unread count above the icon. It polls immediately when opening Chat and every 30 seconds while it is open. Chat retains yesterday and today in Korea Standard Time, up to 8 KiB of UTF-8 message text and 64 entries. It removes expired entries when opening and during regular polling, then drops the oldest entries when either limit is reached. Typed messages are sent verbatim. Holding and releasing the microphone records and transcribes speech with OpenAI, then requests one function call to send the original transcript to the permitted conversation.
+Tap the paper-plane icon at the top left to open **Chat**. Outside that screen, the device polls every 30 seconds and shows an unread count above the icon. It polls immediately when opening Chat and every 15 seconds while it is open. Native ESP32sim uses the host clock for these intervals. Chat retains yesterday and today in Korea Standard Time, up to 8 KiB of UTF-8 message text and 64 entries. It removes expired entries when opening and during regular polling, then drops the oldest entries when either limit is reached. Typed messages are sent verbatim. Holding and releasing the microphone records and transcribes speech with OpenAI, then requests one function call to send the original transcript to the permitted conversation.
 
 Coco saves chat messages and the Telegram update position together in device NVS. Native ESP32sim mirrors this storage in its local Git-ignored build directory. A chat opens with its saved messages and fetches new updates immediately. Telegram only supplies pending updates, so messages that were already acknowledged without a saved copy cannot be recovered through the Bot API.
 

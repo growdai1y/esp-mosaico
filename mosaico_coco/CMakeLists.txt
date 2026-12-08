@@ -14,7 +14,7 @@ set(ENV{MOSAICO_UTILS_ROOT} "${MOSAICO_UTILS_ROOT}")
 list(APPEND EXTRA_COMPONENT_DIRS
     "${MOSAICO_UTILS_ROOT}/mosaico-tools/components/esp_mosaico_app_recovery")
 include("${MOSAICO_UTILS_ROOT}/mosaico-tools/cmake/mosaico_idf_project.cmake")
-project(mosaico_coco VERSION 1.0.0)
+project(mosaico_coco VERSION 1.0.1)
 # Vibe Mode updates reuse the installed product bootloader. Match the shared
 # Iris application flow: explicit bootloader/flash targets retain their checks.
 if(TARGET bootloader)

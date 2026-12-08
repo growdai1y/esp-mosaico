@@ -36,7 +36,7 @@ static coco_city_results_t city_matches;
 static uint32_t city_query;
 static char *message_draft;
 static lv_obj_t *key_panel, *key_value;
-static lv_obj_t *chat_panel, *chat_list, *chat_badge, *chat_status;
+static lv_obj_t *chat_button, *chat_panel, *chat_list, *chat_badge, *chat_status;
 static lv_obj_t *chat_clear_button;
 static coco_chat_message_t *chat_snapshot;
 static atomic_bool chat_visible;
@@ -297,6 +297,11 @@ void coco_ui_chat_status(const char *message)
 static void chat_refresh(lv_timer_t *timer)
 {
     (void)timer;
+    if (!coco_chat_is_configured()) {
+        lv_obj_add_flag(chat_button, LV_OBJ_FLAG_HIDDEN);
+        return;
+    }
+    lv_obj_remove_flag(chat_button, LV_OBJ_FLAG_HIDDEN);
     uint32_t revision = coco_chat_revision();
     time_t day = (time(NULL) + 9 * 3600) / 86400;
     unsigned unread = coco_chat_unread();
@@ -311,7 +316,7 @@ static void chat_refresh(lv_timer_t *timer)
     size_t count = chat_snapshot ? coco_chat_snapshot(chat_snapshot) : 0;
     if (count) lv_obj_remove_state(chat_clear_button, LV_STATE_DISABLED);
     else lv_obj_add_state(chat_clear_button, LV_STATE_DISABLED);
-    if (!count) label(chat_list, coco_chat_is_configured() ? "No messages today or yesterday." : "Telegram is not configured.");
+    if (!count) label(chat_list, "No messages today or yesterday.");
     for (size_t i = 0; i < count; ++i) {
         coco_chat_message_t *entry = &chat_snapshot[i];
         time_t local = entry->date + 9 * 3600;
@@ -557,16 +562,17 @@ void coco_ui_create(lv_obj_t *root, coco_mic_event_t microphone, coco_text_event
     lv_obj_t *gear = button(root, LV_SYMBOL_SETTINGS, 416, 16, 48);
     lv_obj_add_event_cb(gear, open_settings, LV_EVENT_CLICKED, NULL);
     create_local_conditions(root);
-    lv_obj_t *telegram = button(root, "", 16, 16, 48);
+    chat_button = button(root, "", 16, 16, 48);
+    lv_obj_add_flag(chat_button, LV_OBJ_FLAG_HIDDEN);
     static const lv_point_precise_t plane[] = {{0, 9}, {20, 1}, {15, 20}, {9, 14}, {20, 1}, {7, 12}, {0, 9}};
-    lv_obj_t *plane_icon = lv_line_create(telegram);
+    lv_obj_t *plane_icon = lv_line_create(chat_button);
     lv_line_set_points(plane_icon, plane, sizeof(plane) / sizeof(plane[0]));
     lv_obj_set_style_line_color(plane_icon, lv_color_hex(0xeee8df), 0);
     lv_obj_set_style_line_width(plane_icon, 2, 0);
     lv_obj_center(plane_icon);
-    lv_obj_add_event_cb(telegram, switch_chat, LV_EVENT_CLICKED, telegram);
-    chat_badge = label(telegram, "");
-    lv_obj_add_flag(telegram, LV_OBJ_FLAG_OVERFLOW_VISIBLE);
+    lv_obj_add_event_cb(chat_button, switch_chat, LV_EVENT_CLICKED, chat_button);
+    chat_badge = label(chat_button, "");
+    lv_obj_add_flag(chat_button, LV_OBJ_FLAG_OVERFLOW_VISIBLE);
     lv_obj_align(chat_badge, LV_ALIGN_TOP_RIGHT, 15, -12);
     lv_obj_set_style_bg_color(chat_badge, lv_color_hex(0xb52f41), 0);
     lv_obj_set_style_bg_opa(chat_badge, LV_OPA_COVER, 0);

@@ -22,8 +22,8 @@
 
 #define CHAT_RESPONSE_LIMIT (3 * 1024 * 1024)
 #define CHAT_DATE_MIN 1704067200
-#define CHAT_POLL_INTERVAL_SECONDS 30
-#define HOME_POLL_INTERVAL_SECONDS 60
+#define CHAT_POLL_INTERVAL_SECONDS 15
+#define HOME_POLL_INTERVAL_SECONDS 30
 #define CHAT_HISTORY_VERSION 2
 enum { CHAT_VIEW_CHANGED = 1, CHAT_SAVE_NEEDED = 2 };
 
@@ -296,14 +296,51 @@ done:
     return root;
 }
 
-static void wait_for_poll(unsigned seconds)
+#if CONFIG_COCO_SIM_CONSOLE
+static uint64_t simulator_poll_time(void)
 {
-    TickType_t started = xTaskGetTickCount();
-    TickType_t interval = pdMS_TO_TICKS(seconds * 1000);
+    uint64_t milliseconds;
+    size_t bytes = 0;
+    if (coco_sim_storage_read("clock", "device", &milliseconds, sizeof(milliseconds), &bytes) &&
+        bytes == sizeof(milliseconds)) return milliseconds;
+    return 0;
+}
+#endif
+
+typedef struct {
+    TickType_t ticks;
+#if CONFIG_COCO_SIM_CONSOLE
+    uint64_t host_ms;
+#endif
+} poll_start_t;
+
+static poll_start_t poll_start(void)
+{
+    poll_start_t start = {.ticks = xTaskGetTickCount()};
+#if CONFIG_COCO_SIM_CONSOLE
+    start.host_ms = simulator_poll_time();
+#endif
+    return start;
+}
+
+static void wait_for_poll(unsigned seconds, poll_start_t start)
+{
     while (true) {
-        TickType_t elapsed = xTaskGetTickCount() - started;
+        TickType_t interval = pdMS_TO_TICKS(seconds * 1000);
+        TickType_t elapsed = xTaskGetTickCount() - start.ticks;
+        if (elapsed >= interval) return;
+        TickType_t remaining = interval - elapsed;
+#if CONFIG_COCO_SIM_CONSOLE
+        // An emulated second often takes several real seconds on the PC.
+        if (start.host_ms) {
+            uint64_t now = simulator_poll_time();
+            if (now >= start.host_ms && now - start.host_ms >= seconds * 1000ULL) return;
+            TickType_t sample_interval = pdMS_TO_TICKS(500);
+            if (remaining > sample_interval) remaining = sample_interval;
+        }
+#endif
         uint32_t events;
-        if (elapsed >= interval || xTaskNotifyWait(0, UINT32_MAX, &events, interval - elapsed) != pdTRUE) return;
+        if (xTaskNotifyWait(0, UINT32_MAX, &events, remaining) != pdTRUE) continue;
         if (events & CHAT_SAVE_NEEDED) {
             xSemaphoreTake(history_lock, portMAX_DELAY);
             save_locked();
@@ -311,8 +348,8 @@ static void wait_for_poll(unsigned seconds)
         }
         if (events & CHAT_VIEW_CHANGED) {
             if (atomic_load(&chat_open)) return;
-            started = xTaskGetTickCount();
-            interval = pdMS_TO_TICKS(HOME_POLL_INTERVAL_SECONDS * 1000);
+            start = poll_start();
+            seconds = HOME_POLL_INTERVAL_SECONDS;
         }
     }
 }
@@ -321,6 +358,7 @@ static void poll_task(void *unused)
 {
     (void)unused;
     while (true) {
+        poll_start_t start = poll_start();
         unsigned wait = 5;
         time_t now = time(NULL);
         if (now >= CHAT_DATE_MIN) {
@@ -379,7 +417,7 @@ static void poll_task(void *unused)
             cJSON_Delete(root);
             wait = atomic_load(&chat_open) ? CHAT_POLL_INTERVAL_SECONDS : HOME_POLL_INTERVAL_SECONDS;
         }
-        wait_for_poll(wait);
+        wait_for_poll(wait, start);
     }
 }
 

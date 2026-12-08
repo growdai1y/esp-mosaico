@@ -47,6 +47,15 @@ async function simulatorStorage(req, res) {
 
 createServer({ requestTimeout: 5000 }, async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
+  if (req.url === '/sim/clock') {
+    if (req.method !== 'GET' || req.headers.origin || req.headers['x-coco-sim-storage'] !== 'device') {
+      return res.writeHead(403).end();
+    }
+    const milliseconds = Buffer.alloc(8);
+    milliseconds.writeBigUInt64LE(process.hrtime.bigint() / 1000000n);
+    return res.writeHead(200, { 'Content-Type': 'application/octet-stream',
+      'Content-Length': milliseconds.length }).end(milliseconds);
+  }
   if (req.url === '/sim/city' || req.url === '/sim/chat-history' || req.url === '/sim/voice-language') {
     return simulatorStorage(req, res);
   }
