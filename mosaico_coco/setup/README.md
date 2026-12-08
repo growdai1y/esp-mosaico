@@ -1,4 +1,4 @@
-# Coco USB key setup
+# Coco USB setup
 
 Install Coco firmware with USB key setup support first. Older firmware and Vibe Mode cannot handle the new key-saving command.
 
@@ -20,6 +20,12 @@ Install Coco firmware with USB key setup support first. Older firmware and Vibe 
 
 Saving does not send an OpenAI request to validate the key. Send a real conversation request to verify authentication and account access. Replace a key using the same procedure. The USB page cannot retrieve an existing key; the device's Settings screen provides **View OpenAI key** and **Delete OpenAI key**.
 
+## Telegram chat
+
+On the same USB page, enter the bot token (`TELEGRAM_COCO_BOT_TOKEN`), the numeric chat ID (`TELEGRAM_CHAT_ID`), the incoming label (`TELEGRAM_CHAT_DISPLAY_NAME`, for example `아빠`), and the outgoing label (`MOSAICO_CHAT_DISPLAY_NAME`, for example `승재`). Select **Save Telegram settings**, disconnect, and restart Coco. The page reports **Settings saved** when connected to a device with a valid profile. Group chat IDs retain their minus sign. Each label fits up to 64 UTF-8 bytes.
+
+The four values are stored together in `sysmeta/coco_chat/usb_profile_v1`. The shared settings partition survives normal Coco removal and reinstallation. A factory reset clears it.
+
 ## Connection troubleshooting
 
 - **No port:** Check that the cable supports data, that it is connected to the application USB port, and that Coco is running.
@@ -27,13 +33,14 @@ Saving does not send an OpenAI request to validate the key. Send a real conversa
 - **Response timeout:** Select the other Mosaico port. Install Coco firmware with USB setup support if the current firmware is older.
 - **Vibe Mode message:** Switch the device to the Coco application.
 - **Disconnected during saving:** Reconnect rather than assuming success. Key status indicates presence only. If a replacement result is uncertain, explicitly save the intended key again. Requests are not automatically replayed.
-- **Wi-Fi not configured:** Complete Wi-Fi setup in Vibe Mode first. This page configures only the API key.
+- **Wi-Fi not configured:** Complete Wi-Fi setup in Vibe Mode first.
 
 ## Development contract
 
 - Uses one existing ESP-Iris 0.2 USB **control port**. It sends `iris hello`, completes HELLO_ACK/AUTH_RESULT, then issues bounded RPC requests. Shared SDK sources are unchanged.
 - Service `0xc0c0`, method `0x10`: empty request -> one-byte key-presence response (`0` or `1`).
 - Service `0xc0c0`, method `0x11`: 1-1024 bytes of printable ASCII without whitespace -> empty success response. Failures use standard Iris RPC errors. Existing methods `1` (text) and `2` (voice) are preserved.
+- Method `0x12`: empty request -> one byte reporting whether a Telegram profile exists. Method `0x13`: token, chat ID, incoming label, outgoing label, each encoded as a one-byte length followed by UTF-8 bytes -> empty success response. The write is committed and read back as a single NVS blob before acknowledgement.
 - Key storage uses NVS partition `sysmeta`, namespace `coco_keys`, key `openai_api_key`. Legacy `nvs/coco` keys are migrated and verified before their old copy is removed. UI state and shared Wi-Fi credentials are preserved. Success is returned only after writing, committing, reopening, and verifying the saved value.
 - The firmware does not embed the key in build settings. Each STT/Responses/TTS turn uses one credential snapshot. The setup page does not send the key to external servers, URLs, logs, or localStorage.
 - NVS encryption or resistance to physical extraction is not guaranteed. Keys embedded in earlier firmware or build artifacts are not retroactively removed by a new build.

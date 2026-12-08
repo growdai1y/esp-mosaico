@@ -65,11 +65,15 @@ idf.py -B $simBuild "-DSDKCONFIG=$simBuild/sdkconfig" '-DSDKCONFIG_DEFAULTS=sdkc
 
 For SDK dependencies stored outside `vibe-workspace/submodule`, pass `-DMOSAICO_UTILS_ROOT=<path>` and `-DMOSAICO_BSP_ROOT=<path>` to `idf.py`.
 
-### Telegram chat in native ESP32sim
+### Telegram chat
+
+To configure a physical Mosaico, open **Set up Telegram chat** on [Coco USB Setup](https://growdai1y.github.io/coco-setup/). Save the bot token, chat ID and display names for both directions, then restart Coco. These settings are retained in `sysmeta` through normal Coco removal and reinstallation. See the [USB setup guide](setup/README.md).
+
+#### Native ESP32sim
 
 Add `TELEGRAM_COCO_BOT_TOKEN` and `TELEGRAM_CHAT_ID` to the project’s `.env`. The launcher provisions them into the simulated device’s `sysmeta` settings. The ID identifies the permitted private Telegram conversation and sender. The launcher still accepts `TELEGRAM_DADDY_ID` when `TELEGRAM_CHAT_ID` is absent. The firmware uses the bot API directly over HTTPS. The simulator’s loopback microphone service only supplies PC microphone audio to the guest.
 
-Set `TELEGRAM_CHAT_DISPLAY_NAME` to show a name on incoming messages, for example `Daddy` or `아빠`. The name must fit on one line and use at most 64 UTF-8 bytes. Coco displays `Telegram` when the setting is empty.
+Set `TELEGRAM_CHAT_DISPLAY_NAME` for incoming messages and `MOSAICO_CHAT_DISPLAY_NAME` for messages sent from Coco. Each name uses a single line of up to 64 UTF-8 bytes. The defaults are `Telegram` for incoming messages and `Coco` for outgoing messages.
 
 Tap the paper-plane icon at the top left to open **Chat**. Outside that screen, the device polls every 60 seconds and shows an unread count above the icon. It polls immediately when opening Chat and every 30 seconds while it is open. Chat retains yesterday and today in Korea Standard Time, up to 8 KiB of UTF-8 message text and 64 entries. It removes expired entries when opening and during regular polling, then drops the oldest entries when either limit is reached. Typed messages are sent verbatim. Holding and releasing the microphone records and transcribes speech with OpenAI, then requests one function call to send the original transcript to the permitted conversation.
 

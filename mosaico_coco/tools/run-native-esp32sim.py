@@ -85,9 +85,11 @@ def prepare_flash(directory, simulator_firmware):
                 ('bot_token', 'data', 'string', config['TELEGRAM_COCO_BOT_TOKEN']),
                 (chat_id_key, 'data', 'string', telegram_chat_id),
             ])
-            display_name = (config.get('TELEGRAM_CHAT_DISPLAY_NAME') or '').strip()
-            if display_name and len(display_name.encode('utf-8')) <= 64 and not any(c in display_name for c in '\r\n\t'):
-                rows.append(('display_name', 'data', 'string', display_name))
+            for setting, key in (('TELEGRAM_CHAT_DISPLAY_NAME', 'display_name'),
+                                 ('MOSAICO_CHAT_DISPLAY_NAME', 'mosaico_name')):
+                display_name = (config.get(setting) or '').strip()
+                if display_name and len(display_name.encode('utf-8')) <= 64 and not any(c in display_name for c in '\r\n\t'):
+                    rows.append((key, 'data', 'string', display_name))
         csv.writer(stream).writerows(rows)
     generator = subprocess.run(
         [sys.executable, '-m', 'esp_idf_nvs_partition_gen', 'generate', str(source), str(sysmeta), hex(size)],

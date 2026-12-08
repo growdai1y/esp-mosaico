@@ -1,4 +1,5 @@
 #include "coco_chat.h"
+#include "coco_settings.h"
 #include "coco_sim_storage.h"
 #include "sdkconfig.h"
 #include <inttypes.h>
@@ -18,7 +19,6 @@
 #include "freertos/task.h"
 #include "mbedtls/platform_util.h"
 #include "nvs.h"
-#include "nvs_flash.h"
 
 #define CHAT_RESPONSE_LIMIT (3 * 1024 * 1024)
 #define CHAT_DATE_MIN 1704067200
@@ -59,8 +59,7 @@ typedef struct {
 _Static_assert(CHAT_STORAGE_LIMIT <= 10240, "History must fit alongside the existing Coco state");
 
 static const char *TAG = "coco_chat";
-static char bot_token[128], chat_id[24];
-static char display_name[65];
+static coco_telegram_settings_t telegram_settings;
 static int64_t contact;
 static uint64_t account;
 static int64_t received_offset, saved_offset;
@@ -257,7 +256,7 @@ static int64_t number(const cJSON *object, const char *name)
 static cJSON *telegram(const char *method, const char *body, int *status)
 {
     char url[200];
-    snprintf(url, sizeof(url), "https://api.telegram.org/bot%s/%s", bot_token, method);
+    snprintf(url, sizeof(url), "https://api.telegram.org/bot%s/%s", telegram_settings.bot_token, method);
     const esp_http_client_config_t config = {
         .url = url, .method = HTTP_METHOD_POST, .timeout_ms = 20000,
         .crt_bundle_attach = esp_crt_bundle_attach, .disable_auto_redirect = true,
@@ -354,12 +353,18 @@ static void poll_task(void *unused)
                     const cJSON *message = cJSON_GetObjectItemCaseSensitive(entry, "message");
                     const cJSON *chat = cJSON_GetObjectItemCaseSensitive(message, "chat");
                     const cJSON *from = cJSON_GetObjectItemCaseSensitive(message, "from");
+                    const cJSON *id_field = cJSON_GetObjectItemCaseSensitive(chat, "id");
                     const cJSON *type = cJSON_GetObjectItemCaseSensitive(chat, "type");
                     const cJSON *text = cJSON_GetObjectItemCaseSensitive(message, "text");
                     time_t date = number(message, "date");
-                    if (number(chat, "id") == contact && number(from, "id") == contact &&
-                        cJSON_IsString(type) && !strcmp(type->valuestring, "private") &&
-                        cJSON_IsString(text) && text->valuestring[0] && within_window(date, minimum)) {
+                    if (!cJSON_IsNumber(id_field) || id_field->valuedouble != (double)contact ||
+                        !cJSON_IsString(type) || !cJSON_IsString(text) || !text->valuestring[0] ||
+                        !within_window(date, minimum)) continue;
+                    int64_t sender = number(from, "id");
+                    bool private_message = !strcmp(type->valuestring, "private") && sender == contact;
+                    bool group_message = (!strcmp(type->valuestring, "group") || !strcmp(type->valuestring, "supergroup")) &&
+                                         sender > 0 && cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(from, "is_bot"));
+                    if (private_message || group_message) {
                         received += append_locked(text->valuestring, date, false, !atomic_load(&chat_open));
                     }
                 }
@@ -380,29 +385,8 @@ static void poll_task(void *unused)
 
 void coco_chat_start(void)
 {
-    nvs_handle_t config;
-    if (nvs_flash_init_partition("sysmeta") != ESP_OK ||
-        nvs_open_from_partition("sysmeta", "coco_chat", NVS_READONLY, &config) != ESP_OK) return;
-    size_t token_size = sizeof(bot_token), id_size = sizeof(chat_id);
-    esp_err_t token_error = nvs_get_str(config, "bot_token", bot_token, &token_size);
-    esp_err_t id_error = nvs_get_str(config, "chat_id", chat_id, &id_size);
-    if (id_error == ESP_ERR_NVS_NOT_FOUND) {
-        id_size = sizeof(chat_id);
-        id_error = nvs_get_str(config, "daddy_id", chat_id, &id_size);
-    }
-    size_t name_size = sizeof(display_name);
-    if (nvs_get_str(config, "display_name", display_name, &name_size) != ESP_OK ||
-        strpbrk(display_name, "\r\n\t") || strspn(display_name, " ") == strlen(display_name)) {
-        display_name[0] = '\0';
-    }
-    nvs_close(config);
-    char *end;
-    contact = strtoll(chat_id, &end, 10);
-    const char *colon = strchr(bot_token, ':');
-    if (token_error != ESP_OK || id_error != ESP_OK || contact <= 0 || *end ||
-        !colon || colon == bot_token || !colon[1] ||
-        strspn(bot_token, "0123456789") != (size_t)(colon - bot_token) ||
-        strspn(colon + 1, "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_-") != strlen(colon + 1)) return;
+    if (coco_settings_telegram_read(&telegram_settings) != ESP_OK) return;
+    contact = strtoll(telegram_settings.chat_id, NULL, 10);
 
     history = heap_caps_calloc(1, sizeof(*history), MALLOC_CAP_SPIRAM);
     history_lock = xSemaphoreCreateMutex();
@@ -411,7 +395,7 @@ void coco_chat_start(void)
 #if !CONFIG_COCO_SIM_CONSOLE
     if (nvs_open("coco_telegram", NVS_READWRITE, &storage) != ESP_OK) return;
 #endif
-    account = (uint64_t)contact ^ ((uint64_t)strtoull(bot_token, NULL, 10) << 24);
+    account = (uint64_t)contact ^ ((uint64_t)strtoull(telegram_settings.bot_token, NULL, 10) << 24);
     restore_history();
     prune_locked();
     publish_locked();
@@ -420,7 +404,11 @@ void coco_chat_start(void)
 }
 
 bool coco_chat_is_configured(void) { return atomic_load(&configured); }
-const char *coco_chat_display_name(void) { return display_name[0] ? display_name : "Telegram"; }
+const char *coco_chat_display_name(bool outgoing)
+{
+    if (!coco_chat_is_configured()) return outgoing ? "Coco" : "Telegram";
+    return outgoing ? telegram_settings.mosaico_name : telegram_settings.telegram_name;
+}
 unsigned coco_chat_unread(void) { return atomic_load(&unread); }
 uint32_t coco_chat_revision(void) { return atomic_load(&revision); }
 
@@ -477,7 +465,7 @@ esp_err_t coco_chat_send(const char *text)
     if (!coco_chat_is_configured() || time(NULL) < CHAT_DATE_MIN) return ESP_ERR_INVALID_STATE;
     if (!text || !text[0] || strlen(text) > COCO_CHAT_TEXT_BYTES) return ESP_ERR_INVALID_ARG;
     cJSON *request = cJSON_CreateObject();
-    if (!request || !cJSON_AddStringToObject(request, "chat_id", chat_id) ||
+    if (!request || !cJSON_AddStringToObject(request, "chat_id", telegram_settings.chat_id) ||
         !cJSON_AddStringToObject(request, "text", text)) {
         cJSON_Delete(request);
         return ESP_ERR_NO_MEM;

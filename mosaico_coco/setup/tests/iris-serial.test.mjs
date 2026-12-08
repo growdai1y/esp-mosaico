@@ -33,7 +33,7 @@ test('fragmented records ignore logs, corruption and oversized lines', () => {
 });
 
 // Emulates only the Web Serial stream boundary, not the client's protocol.
-function device({auth = 1, stale = false, silent = false, delayPong = false} = {}) {
+function device({auth = 1, stale = false, silent = false, delayPong = false, legacy = false} = {}) {
   let controller, input = '', boot = 12n, session = 42, authenticated = false;
   const send = f => controller.enqueue(new TextEncoder().encode('@iris/0.2 ' + Buffer.from(encodeFrame(f)).toString('base64') + '\r\n'));
   function hello() {
@@ -59,6 +59,11 @@ function device({auth = 1, stale = false, silent = false, delayPong = false} = {
               else send({type: 4, session, request: f.request});
             }
             if (f.type === 0x10) {
+              if (legacy && f.payload[2] === 0x12) {
+                const payload = Uint8Array.of(5, 1, 0, 0, 0, 0x10, 0, 0);
+                send({type: 0x7f, flags: 3, session, request: f.request, payload});
+                continue;
+              }
               const payload = new Uint8Array(13); payload.set(f.payload.slice(0, 4)); payload[8] = 1; payload[12] = 1;
               if (stale) send({type: 0x11, session: 41, request: f.request, payload});
               send({type: 0x11, session, request: f.request, payload});
@@ -84,6 +89,14 @@ test('fresh session is negotiated on connect and reconnect', async () => {
     const client = new IrisSerial({timeout: 60}); await client.connect(port);
     assert.ok(port.reopens > i); await client.rpc(0x10, new Uint8Array()); await client.disconnect();
   }
+});
+test('older firmware returns a correlated method-not-found error for Telegram status', async () => {
+  const client = new IrisSerial({timeout: 100});
+  await client.connect(device({legacy: true}));
+  try {
+    await assert.rejects(client.rpc(0x12, new Uint8Array()), {code: 0x105});
+    assert.deepEqual(await client.rpc(0x10, new Uint8Array()), Uint8Array.of(1));
+  } finally {await client.disconnect();}
 });
 test('concurrent disconnects share one teardown and cannot close the next connection', async () => {
   const port = device(); const client = new IrisSerial({timeout: 60}); await client.connect(port);

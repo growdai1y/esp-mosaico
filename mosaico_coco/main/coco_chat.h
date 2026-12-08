@@ -19,7 +19,7 @@ typedef struct {
 void coco_chat_start(void);
 void coco_chat_set_open(bool open);
 bool coco_chat_is_configured(void);
-const char *coco_chat_display_name(void);
+const char *coco_chat_display_name(bool outgoing);
 unsigned coco_chat_unread(void);
 uint32_t coco_chat_revision(void);
 size_t coco_chat_snapshot(coco_chat_message_t *messages);

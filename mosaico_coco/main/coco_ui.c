@@ -335,8 +335,7 @@ static void chat_refresh(lv_timer_t *timer)
         lv_obj_set_style_bg_opa(bubble, LV_OPA_COVER, 0);
         lv_obj_set_style_radius(bubble, 12, 0);
         lv_obj_set_style_pad_all(bubble, 10, 0);
-        lv_label_set_text_fmt(bubble, "%s %s\n%s", entry->outgoing ? "Coco" : coco_chat_display_name(),
-                              clock_text, entry->text);
+        lv_label_set_text_fmt(bubble, "%s %s\n%s", coco_chat_display_name(entry->outgoing), clock_text, entry->text);
     }
     if (count) lv_obj_scroll_to_view(lv_obj_get_child(chat_list, -1), LV_ANIM_OFF);
 }

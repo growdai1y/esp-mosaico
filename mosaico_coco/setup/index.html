@@ -11,7 +11,7 @@
   <main>
     <div class="brand">MOSAICO / COCO</div>
     <h1>Start Coco with your own key</h1>
-    <p class="intro">Save your key once over USB. Then use Coco without a PC.</p>
+    <p class="intro">Save your OpenAI key and optional Telegram chat settings over USB.</p>
     <ol class="steps"><li>Run Coco</li><li>USB connection</li><li>Save key</li></ol>
     <section aria-labelledby="connection-title">
       <div class="section-head"><h2 id="connection-title">1. Connect Coco</h2><span id="badge">Disconnected</span></div>
@@ -25,9 +25,26 @@
       <div class="section-head"><h2 id="key-title">2. Save your API key</h2><span id="registered">Key status unknown</span></div>
       <form id="form">
         <label for="key">OpenAI API key</label>
-        <div class="key-row"><input id="key" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="Paste your API key here" disabled><button id="reveal" class="secondary" type="button" aria-pressed="false" disabled>Show</button></div>
+        <div class="key-row"><input id="key" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" disabled><button id="reveal" class="secondary" type="button" aria-pressed="false" disabled>Show</button></div>
         <p class="detail">Your key is saved only on the USB-connected device. This page does not send it to an external server. Saving a new key replaces the previous key.</p>
         <button id="save" type="submit" disabled>Save to device</button>
+      </form>
+    </section>
+    <section aria-labelledby="telegram-title">
+      <div class="section-head"><h2 id="telegram-title">3. Set up Telegram chat</h2><span id="telegram-status">Not checked</span></div>
+      <form id="telegram-form">
+        <fieldset id="telegram-fields" disabled>
+          <label for="telegram-bot-token">Telegram bot token</label>
+          <input id="telegram-bot-token" name="TELEGRAM_COCO_BOT_TOKEN" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="127" required>
+          <label for="telegram-chat-id">Telegram chat ID</label>
+          <input id="telegram-chat-id" name="TELEGRAM_CHAT_ID" type="text" autocomplete="off" spellcheck="false" maxlength="17" required>
+          <label for="telegram-name">Name for messages from Telegram</label>
+          <input id="telegram-name" name="TELEGRAM_CHAT_DISPLAY_NAME" type="text" autocomplete="off" maxlength="64" required>
+          <label for="mosaico-name">Name for messages from Mosaico</label>
+          <input id="mosaico-name" name="MOSAICO_CHAT_DISPLAY_NAME" type="text" autocomplete="off" maxlength="64" required>
+          <p class="detail">All four values are saved together on your device. Restart Coco after saving.</p>
+          <button type="submit">Save Telegram settings</button>
+        </fieldset>
       </form>
     </section>
     <p id="status" role="status" aria-live="polite">Run Coco, then click Connect Mosaico via USB.</p>
